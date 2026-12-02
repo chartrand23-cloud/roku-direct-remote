@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/app_bg"
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -9,176 +11,346 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <TextView
-            android:id="@+id/statusText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Not connected. Discover peers, tap your TV, then Probe."
-            android:textSize="15sp" />
-
-        <Button
-            android:id="@+id/discoverButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="1. Discover Wi-Fi Direct peers" />
-
-        <Button
-            android:id="@+id/probeButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="2. Probe for Roku on port 8060" />
-
-        <EditText
-            android:id="@+id/ipField"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="TV IP (manual fallback)"
-            android:inputType="text"
-            android:text="10.213.212.221" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/powerButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Power" />
-            <Button android:id="@+id/homeButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Home" />
-            <Button android:id="@+id/backButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Back" />
-        </LinearLayout>
-        <!-- D-pad -->
-        <Button android:id="@+id/upButton" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="12dp"
-            android:text="Up" />
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <Button android:id="@+id/leftButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Left" />
-            <Button android:id="@+id/selectButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="OK" />
-            <Button android:id="@+id/rightButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Right" />
-        </LinearLayout>
-        <Button android:id="@+id/downButton" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:text="Down" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/rewindButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Rewind" />
-            <Button android:id="@+id/playButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Play / Pause" />
-            <Button android:id="@+id/forwardButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Fast-fwd" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <Button android:id="@+id/volDownButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Vol -" />
-            <Button android:id="@+id/muteButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Mute" />
-            <Button android:id="@+id/volUpButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Vol +" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/netflixButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Netflix" />
-            <Button android:id="@+id/primeButton" android:layout_width="0dp"
-                android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Prime Video" />
-        </LinearLayout>
-
-        <!-- Play Movie (v2): play a file from this phone on the TV.
-             No screen mirroring. -->
+        <!-- Header -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Play Movie (no mirroring)"
-            android:textSize="17sp"
+            android:text="Roku Direct Remote"
+            android:textColor="@color/text_primary"
+            android:textSize="26sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="1. Choose a movie file on this phone. 2. Tap 'Play on TV' — it tries Roku's Play on Roku app. If that opens then exits, tap 'Share as DLNA server', then on the TV open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. Keep this app open while sharing."
+            android:layout_marginTop="2dp"
+            android:text="Philips Roku TV  •  No mirroring, direct to your TV"
+            android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="STATUS"
+                android:textColor="@color/text_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/statusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Not connected. Discover peers, tap your TV, then Probe."
+                android:textColor="@color/text_primary"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Connect -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Connect"
+            android:textColor="@color/text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
         <Button
-            android:id="@+id/pickMovieButton"
+            android:id="@+id/discoverButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_primary"
+            android:text="1.  Discover Wi-Fi Direct peers"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/probeButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_dark"
+            android:text="2.  Probe for Roku on port 8060"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <EditText
+            android:id="@+id/ipField"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_bg"
+            android:hint="TV IP (manual fallback)"
+            android:inputType="text"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="10.213.212.221"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_muted"
+            android:textSize="16sp" />
+
+        <!-- Remote -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Remote"
+            android:textColor="@color/text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Choose movie file(s)" />
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button android:id="@+id/powerButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="⏻  Power" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/homeButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="⌂  Home" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/backButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="←  Back" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
+
+            <!-- D-pad -->
+            <Button android:id="@+id/upButton" android:layout_width="match_parent"
+                android:layout_height="56dp" android:layout_marginTop="14dp"
+                android:background="@drawable/btn_dark"
+                android:text="▲" android:textColor="@color/text_primary"
+                android:textSize="20sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/leftButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="◀" android:textColor="@color/text_primary"
+                    android:textSize="20sp" />
+                <Button android:id="@+id/selectButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_circle"
+                    android:text="OK" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="18sp"
+                    android:textStyle="bold" />
+                <Button android:id="@+id/rightButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="▶" android:textColor="@color/text_primary"
+                    android:textSize="20sp" />
+            </LinearLayout>
+            <Button android:id="@+id/downButton" android:layout_width="match_parent"
+                android:layout_height="56dp" android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark"
+                android:text="▼" android:textColor="@color/text_primary"
+                android:textSize="20sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/rewindButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="⏪" android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+                <Button android:id="@+id/playButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_primary"
+                    android:text="▶  ❚❚" android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+                <Button android:id="@+id/forwardButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="⏩" android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/volDownButton" android:layout_width="0dp"
+                    android:layout_height="64dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="Vol −" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="18sp" />
+                <Button android:id="@+id/muteButton" android:layout_width="0dp"
+                    android:layout_height="64dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="🔇" android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+                <Button android:id="@+id/volUpButton" android:layout_width="0dp"
+                    android:layout_height="64dp" android:layout_weight="1"
+                    android:background="@drawable/btn_primary"
+                    android:text="Vol +" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="18sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/netflixButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="Netflix" android:textAllCaps="false"
+                    android:textColor="@color/netflix_red" android:textSize="16sp"
+                    android:textStyle="bold" />
+                <Button android:id="@+id/primeButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="Prime Video" android:textAllCaps="false"
+                    android:textColor="@color/prime_blue" android:textSize="16sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Play Movie (v2) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="🎬  Play Movie (no mirroring)"
+            android:textColor="@color/text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="1. Choose a movie file on this phone. 2. Tap 'Play on TV' — it tries Roku's Play on Roku app. If that opens then exits, tap 'Share as DLNA server', then on the TV open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. Keep this app open while sharing."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/pickMovieButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/btn_accent"
+                android:text="Choose movie file(s)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/movieText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="No movie chosen yet."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/serverText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Server: off."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/playOnRokuButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/btn_primary"
+                android:text="▶  Play on TV (try Play on Roku)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/dlnaButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark"
+                android:text="Share as DLNA server"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/mediaPlayerButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark"
+                android:text="Open Roku Media Player on TV"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/stopServerButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark"
+                android:text="Stop sharing"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/movieText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="No movie chosen yet."
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/serverText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Server: off."
-            android:textSize="14sp" />
-
-        <Button
-            android:id="@+id/playOnRokuButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Play on TV (try Play on Roku)" />
-
-        <Button
-            android:id="@+id/dlnaButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Share as DLNA server" />
-
-        <Button
-            android:id="@+id/mediaPlayerButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Open Roku Media Player on TV" />
-
-        <Button
-            android:id="@+id/stopServerButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Stop sharing" />
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:text="Roku Direct Remote  •  v1.2"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp" />
 
     </LinearLayout>
 </ScrollView>
