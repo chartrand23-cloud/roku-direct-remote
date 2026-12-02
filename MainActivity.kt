@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
             setStatus("Wi-Fi Direct group not formed (yet).")
         }
     }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -101,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.probeButton).setOnClickListener { probe() }
 
         // Remote buttons: key name is the ECP key value.
-        bindKey(R.id.powerButton, "PowerOff")   // toggles via TV; see note below
+        bindKey(R.id.powerButton, "PowerOff")
         bindKey(R.id.homeButton, "Home")
         bindKey(R.id.backButton, "Back")
         bindKey(R.id.upButton, "Up")
@@ -135,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         unregisterReceiver(receiver)
     }
+
     // ---- Permissions -------------------------------------------------------
 
     private fun hasP2pPermission(): Boolean {
@@ -202,6 +204,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
     }
+
     // ---- Roku ECP ----------------------------------------------------------
 
     /** Try each candidate address for a Roku answering on port 8060. */
