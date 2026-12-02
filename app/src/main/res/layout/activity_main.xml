@@ -117,5 +117,68 @@
                 android:text="Prime Video" />
         </LinearLayout>
 
+        <!-- Play Movie (v2): play a file from this phone on the TV.
+             No screen mirroring. -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Play Movie (no mirroring)"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="1. Choose a movie file on this phone. 2. Tap 'Play on TV' — it tries Roku's Play on Roku app. If that opens then exits, tap 'Share as DLNA server', then on the TV open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. Keep this app open while sharing."
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/pickMovieButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Choose movie file(s)" />
+
+        <TextView
+            android:id="@+id/movieText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="No movie chosen yet."
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/serverText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Server: off."
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/playOnRokuButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Play on TV (try Play on Roku)" />
+
+        <Button
+            android:id="@+id/dlnaButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Share as DLNA server" />
+
+        <Button
+            android:id="@+id/mediaPlayerButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Open Roku Media Player on TV" />
+
+        <Button
+            android:id="@+id/stopServerButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Stop sharing" />
+
     </LinearLayout>
 </ScrollView>
