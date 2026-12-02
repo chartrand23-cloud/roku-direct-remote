@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="roku_purple">#662D91</color>
+    <color name="roku_purple_light">#8E44AD</color>
+    <color name="roku_accent">#9B59D0</color>
+    <color name="app_bg">#121016</color>
+    <color name="card_bg">#211D29</color>
+    <color name="card_bg_light">#2E2838</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#C9C2D6</color>
+    <color name="text_muted">#8F879E</color>
+    <color name="netflix_red">#E50914</color>
+    <color name="prime_blue">#00A8E1</color>
+    <color name="success_green">#2ECC71</color>
+    <color name="button_dark">#3A3345</color>
+</resources>
