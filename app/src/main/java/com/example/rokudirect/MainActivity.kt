@@ -2,6 +2,7 @@ package com.example.rokudirect
 
 import android.Manifest
 import android.content.BroadcastReceiver
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,9 +17,16 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.WindowManager
+import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +47,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLEncoder
 import java.net.URL
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -53,6 +62,8 @@ class MainActivity : AppCompatActivity() {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val peers = mutableListOf<WifiP2pDevice>()
+    // v1.7 Voice control
+    private var speechRecognizer: SpeechRecognizer? = null
 
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
@@ -225,6 +236,19 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.pauseButton).setOnClickListener { sendKey("Play") }
         findViewById<Button>(R.id.replayButton).setOnClickListener { sendKey("InstantReplay") }
         findViewById<Button>(R.id.seekFwdButton).setOnClickListener { sendKey("Right") }
+        // v1.7 Keyboard / Touchpad / Voice panel: a button under the
+        // regular remote opens it. Touchpad on the top half of the
+        // panel, keyboard on the bottom half, voice below that.
+        val inputPanel = findViewById<LinearLayout>(R.id.inputPanel)
+        findViewById<Button>(R.id.inputPanelButton).setOnClickListener {
+            val show = inputPanel.visibility != View.VISIBLE
+            inputPanel.visibility = if (show) View.VISIBLE else View.GONE
+            (it as Button).text = if (show) "Hide Keyboard & Touchpad"
+            else "Keyboard & Touchpad"
+        }
+        setupTouchpad()
+        setupKeyboard()
+        findViewById<Button>(R.id.voiceButton).setOnClickListener { startVoice() }
         updateMovieText()
         updateServerText()
     }
@@ -242,10 +266,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        unregisterReceiver(receiver)
-    }
+        unregisterReceiver(receive
+                           }
 
     override fun onDestroy() {
+        speechRecognizer?.destroy()
         super.onDestroy()
         stopServers()
     }
@@ -366,6 +391,158 @@ class MainActivity : AppCompatActivity() {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No target IP yet — Probe first."); return }
         post("/keypress/$key", ip)
+    }
+    // ---- v1.7 Keyboard / Touchpad / Voice ----------------------------------
+    // Roku has no mouse cursor, so the touchpad sends D-pad moves:
+    // swipe = move, tap = OK. The keyboard sends Roku Lit_ keys,
+    // one character at a time, which is what the TV's search boxes
+    // expect. Voice uses Android speech recognition: a known
+    // command runs it, anything else is typed as text.
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupTouchpad() {
+        val pad = findViewById<FrameLayout>(R.id.touchpadView)
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var downTime = 0L
+        var moved = false
+        pad.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x; downY = ev.y
+                    lastX = ev.x; lastY = ev.y
+                    downTime = System.currentTimeMillis(); moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - lastX
+                    val dy = ev.y - lastY
+                    if (kotlin.math.abs(dx) > 70 || kotlin.math.abs(dy) > 70) {
+                        if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            sendKey(if (dx > 0) "Right" else "Left")
+                        } else {
+                            sendKey(if (dy > 0) "Down" else "Up")
+                        }
+                        lastX = ev.x; lastY = ev.y; moved = true
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (!moved && kotlin.math.abs(dx) < 25 && kotlin.math.abs(dy) < 25 &&
+                        System.currentTimeMillis() - downTime < 400) {
+                        sendKey("Select")
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun setupKeyboard() {
+        val input = findViewById<EditText>(R.id.keyboardInput)
+        findViewById<Button>(R.id.sendTextButton).setOnClickListener {
+            val text = input.text?.toString() ?: ""
+            if (text.isNotEmpty()) {
+                sendTypedText(text)
+                input.text?.clear()
+            }
+        }
+        findViewById<Button>(R.id.backspaceButton).setOnClickListener { sendKey("Backspace") }
+        findViewById<Button>(R.id.enterButton).setOnClickListener { sendKey("Enter") }
+    }
+
+    private fun sendTypedText(text: String) {
+        executor.execute {
+            for (ch in text) {
+                val ip = targetIp ?: ipField.text?.toString()?.trim() ?: continue
+                val enc = URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20")
+                postCode("/keypress/Lit_$enc", ip)
+                Thread.sleep(60)
+            }
+            runOnUiThread { setStatus("Typed \"${text.take(40)}\" to TV") }
+        }
+    }
+
+    private fun startVoice() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            toast("Allow the microphone, then tap Voice again.")
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Voice recognition is not available on this phone.")
+            return
+        }
+        try {
+            speechRecognizer?.destroy()
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = sr
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            sr.setRecognitionListener(object: RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) {
+                    setStatus("Listening — speak now…")
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(v: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    setStatus("Heard you — working on it…")
+                }
+                override fun onError(e: Int) {
+                    setStatus("Voice did not hear that (error $e) — try again.")
+                }
+                override fun onPartialResults(r: Bundle?) {}
+                override fun onEvent(type: Int, p: Bundle?) {}
+                override fun onResults(r: Bundle?) {
+                    val heard = r?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                    if (heard.isBlank()) {
+                        setStatus("Voice did not hear anything.")
+                        return
+                    }
+                    setStatus("Heard: \"$heard\"")
+                    handleVoiceCommand(heard)
+                }
+            })
+            sr.startListening(intent)
+        } catch (e: Exception) {
+            toast("Voice failed: ${e.message}")
+        }
+    }
+
+    private fun handleVoiceCommand(heard: String) {
+        val s = heard.lowercase(Locale.getDefault()).trim()
+        when {
+            s.contains("netflix") -> launchApp(12)
+            s.contains("prime") -> launchApp(13)
+            s.contains("volume up") || s == "louder" -> sendKey("VolumeUp")
+            s.contains("volume down") || s == "quieter" -> sendKey("VolumeDown")
+            s.contains("mute") -> sendKey("VolumeMute")
+            s.contains("home") -> sendKey("Home")
+            s.contains("back") -> sendKey("Back")
+            s.contains("pause") || s.contains("play") -> sendKey("Play")
+            s.contains("rewind") -> sendKey("Rev")
+            s.contains("fast forward") -> sendKey("Fwd")
+            s.contains("up") -> sendKey("Up")
+            s.contains("down") -> sendKey("Down")
+            s.contains("left") -> sendKey("Left")
+            s.contains("right") -> sendKey("Right")
+            s.contains("ok") || s.contains("select") || s.contains("enter") ->
+                sendKey("Select")
+            else -> sendTypedText(heard)
+        }
     }
 
     private fun launchApp(id: Int) {
