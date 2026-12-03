@@ -31,6 +31,7 @@ import java.net.DatagramPacket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -627,7 +628,7 @@ class MainActivity : AppCompatActivity() {
                     sendText(out, 200, "OK", scpdXml(rawPath), "text/xml; charset=utf-8")
                 }
                 rawPath == "/cds/control" -> {
-                    sendText(out, 200, "OK", browseResponse(body), "text/xml; charset=utf-8")
+                    sendText(out, 200, "OK", cdsControlResponse(body), "text/xml; charset=utf-8")
                 }
                 rawPath == "/cm/control" -> {
                     sendText(out, 200, "OK", connectionManagerResponse(), "text/xml; charset=utf-8")
@@ -760,15 +761,36 @@ class MainActivity : AppCompatActivity() {
             lock.setReferenceCounted(true)
             lock.acquire()
             multicastLock = lock
+            // v1.3 fix: when this phone IS the hotspot, the SSDP socket
+            // must be bound to the hotspot interface (e.g. 10.213.212.23),
+            // not the default interface (usually mobile data). Joining
+            // the multicast group on the default interface meant the
+            // TV never saw our NOTIFYs and we never saw its M-SEARCHes
+            // — Roku Media Player showed no server at all.
+            val myIp = serverIp()
+            val iface = try {
+                if (myIp != null) NetworkInterface.getByInetAddress(
+                    InetAddress.getByName(myIp)) else null
+            } catch (e: Exception) { null }
             val socket = MulticastSocket(1900)
             socket.reuseAddress = true
-            socket.joinGroup(InetAddress.getByName("239.255.255.250"))
+            try { socket.timeToLive = 2 } catch (ignored: Exception) {}
+            if (iface != null) {
+                try { socket.networkInterface = iface } catch (ignored: Exception) {}
+            }
+            val group = InetSocketAddress(
+                InetAddress.getByName("239.255.255.250"), 1900)
+            if (iface != null) {
+                socket.joinGroup(group, iface)
+            } else {
+                socket.joinGroup(InetAddress.getByName("239.255.255.250"))
+            }
             ssdpSocket = socket
             ssdpRunning = true
             movieExecutor.execute {
-                val buf = ByteArray(2048)
                 while (ssdpRunning) {
                     try {
+                        val buf = ByteArray(2048)
                         val packet = DatagramPacket(buf, buf.size)
                         socket.receive(packet)
                         val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
@@ -793,18 +815,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sendNotifyAlive() {
+    private fun gmtDate(): String {
+        val fmt = java.text.SimpleDateFormat(
+            "EEE, dd MMM yyyy HH:mm:ss z", java.util.Locale.US)
+        fmt.timeZone = java.util.TimeZone.getTimeZone("GMT")
+        return fmt.format(java.util.Date())
+    }
+
+    private fun sendNotify(nt: String, usn: String) {
         val socket = ssdpSocket ?: return
         val ip = serverIp() ?: return
         val location = "http://$ip:$httpPort/devicedesc.xml"
-        val usn = "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1"
         val msg = "NOTIFY * HTTP/1.1\r\n" +
             "HOST: 239.255.255.250:1900\r\n" +
             "CACHE-CONTROL: max-age=1800\r\n" +
             "LOCATION: $location\r\n" +
-            "NT: urn:schemas-upnp-org:device:MediaServer:1\r\n" +
+            "NT: $nt\r\n" +
             "NTS: ssdp:alive\r\n" +
-            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.1\r\n" +
+            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.3\r\n" +
             "USN: $usn\r\n\r\n"
         try {
             val bytes = msg.toByteArray(Charsets.UTF_8)
@@ -816,33 +844,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun respondToSearch(request: DatagramPacket) {
-        val text = String(request.data, 0, request.length, Charsets.UTF_8)
-        val st = Regex("ST:\\s*(.+)", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.get(1)?.trim() ?: return
-        val wanted = st == "ssdp:all" ||
-            st == "upnp:rootdevice" ||
-            st.contains("MediaServer", ignoreCase = true)
-        if (!wanted) return
+    private fun sendNotifyAlive() {
+        // Send all three NOTIFY variants: some players only listen
+        // for upnp:rootdevice, some only for the MediaServer type.
+        sendNotify("upnp:rootdevice", "uuid:$deviceUuid::upnp:rootdevice")
+        sendNotify("uuid:$deviceUuid", "uuid:$deviceUuid")
+        sendNotify(
+            "urn:schemas-upnp-org:device:MediaServer:1",
+            "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
+    }
+
+    private fun sendSsdpResponse(
+        address: InetAddress, port: Int, st: String, usn: String
+    ) {
+        val socket = ssdpSocket ?: return
         val ip = serverIp() ?: return
         val location = "http://$ip:$httpPort/devicedesc.xml"
-        val usn = "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1"
         val msg = "HTTP/1.1 200 OK\r\n" +
             "CACHE-CONTROL: max-age=1800\r\n" +
-            "DATE: ${java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", java.util.Locale.US).format(java.util.Date())}\r\n" +
+            "DATE: ${gmtDate()}\r\n" +
             "EXT:\r\n" +
             "LOCATION: $location\r\n" +
-            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.1\r\n" +
+            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.3\r\n" +
             "ST: $st\r\n" +
             "USN: $usn\r\n\r\n"
         try {
             val bytes = msg.toByteArray(Charsets.UTF_8)
-            val packet = DatagramPacket(bytes, bytes.size, request.address, request.port)
-            // Respond on a plain socket so the reply goes back unicast.
-            val reply = java.net.DatagramSocket()
-            reply.send(packet)
-            reply.close()
+            val packet = DatagramPacket(bytes, bytes.size, address, port)
+            // Reply on the SSDP socket itself, so it goes out on the
+            // hotspot interface with the right source IP. A fresh
+            // DatagramSocket() picked the wrong (mobile-data) interface.
+            socket.send(packet)
         } catch (ignored: Exception) {
+        }
+    }
+
+    private fun respondToSearch(request: DatagramPacket) {
+        val text = String(request.data, 0, request.length, Charsets.UTF_8)
+        val st = Regex("ST:\\s*(.+)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.trim()?.trimEnd('\r') ?: return
+        val addr = request.address
+        val port = request.port
+        when {
+            st == "ssdp:all" -> {
+                sendSsdpResponse(addr, port, "upnp:rootdevice",
+                    "uuid:$deviceUuid::upnp:rootdevice")
+                sendSsdpResponse(addr, port, "uuid:$deviceUuid", "uuid:$deviceUuid")
+                sendSsdpResponse(addr, port,
+                    "urn:schemas-upnp-org:device:MediaServer:1",
+                    "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
+            }
+            st == "upnp:rootdevice" -> sendSsdpResponse(addr, port, st,
+                "uuid:$deviceUuid::upnp:rootdevice")
+            st.contains("MediaServer", ignoreCase = true) -> sendSsdpResponse(
+                addr, port, st,
+                "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
+            st.contains(deviceUuid, ignoreCase = true) -> sendSsdpResponse(
+                addr, port, st, "uuid:$deviceUuid")
+            else -> return
         }
     }
 
@@ -918,6 +977,21 @@ class MainActivity : AppCompatActivity() {
         <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
       </argumentList>
     </action>
+    <action><name>GetSearchCapabilities</name>
+      <argumentList>
+        <argument><name>SearchCaps</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
+      </argumentList>
+    </action>
+    <action><name>GetSortCapabilities</name>
+      <argumentList>
+        <argument><name>SortCaps</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
+      </argumentList>
+    </action>
+    <action><name>GetSystemUpdateID</name>
+      <argumentList>
+        <argument><name>Id</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
+      </argumentList>
+    </action>
   </actionList>
   <serviceStateTable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
@@ -963,32 +1037,91 @@ class MainActivity : AppCompatActivity() {
 </s:Envelope>"""
     }
 
+    private fun cdsControlResponse(soapBody: String): String {
+        // v1.3: answer the action actually asked for. Roku asks
+        // GetSearchCapabilities / GetSortCapabilities during discovery;
+        // answering those with a Browse response broke the handshake.
+        if (soapBody.contains("GetSearchCapabilities")) {
+            return soapEnvelope("u:GetSearchCapabilitiesResponse",
+                "urn:schemas-upnp-org:service:ContentDirectory:1",
+                "<SearchCaps></SearchCaps>")
+        }
+        if (soapBody.contains("GetSortCapabilities")) {
+            return soapEnvelope("u:GetSortCapabilitiesResponse",
+                "urn:schemas-upnp-org:service:ContentDirectory:1",
+                "<SortCaps></SortCaps>")
+        }
+        if (soapBody.contains("GetSystemUpdateID")) {
+            return soapEnvelope("u:GetSystemUpdateIDResponse",
+                "urn:schemas-upnp-org:service:ContentDirectory:1",
+                "<Id>1</Id>")
+        }
+        return browseResponse(soapBody)
+    }
+
+    private fun soapEnvelope(action: String, ns: String, inner: String): String {
+        return """<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <s:Body>
+    <$action xmlns:u="$ns">
+      $inner
+    </$action>
+  </s:Body>
+</s:Envelope>"""
+    }
+
+    private fun didlContainer(id: String, parentId: String, title: String): String {
+        return """<container id="$id" parentID="$parentId" restricted="1"><dc:title>${xmlEscape(title)}</dc:title><upnp:class>object.container</upnp:class></container>"""
+    }
+
+    private fun didlItem(idx: Int): String {
+        val movie = pickedMovies[idx]
+        val url = mediaUrl(idx) ?: ""
+        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:${movie.mime}:DLNA.ORG_OP=01" size="${movie.size}">${xmlEscape(url)}</res></item>"""
+    }
+
     private fun browseResponse(soapBody: String): String {
         val objectId = Regex("<ObjectID>(.*?)</ObjectID>")
             .find(soapBody)?.groupValues?.get(1) ?: "0"
+        val browseFlag = Regex("<BrowseFlag>(.*?)</BrowseFlag>")
+            .find(soapBody)?.groupValues?.get(1) ?: "BrowseDirectChildren"
         val didl = StringBuilder()
         didl.append("""<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">""")
         var count = 0
-        if (objectId == "0") {
-            for ((i, movie) in pickedMovies.withIndex()) {
-                val url = mediaUrl(i) ?: continue
-                didl.append("""<item id="movie-$i" parentID="0" restricted="1">""")
-                didl.append("""<dc:title>${xmlEscape(movie.name)}</dc:title>""")
-                didl.append("""<upnp:class>object.item.videoItem.movie</upnp:class>""")
-                didl.append("""<res protocolInfo="http-get:*:${movie.mime}:*" size="${movie.size}">${xmlEscape(url)}</res>""")
-                didl.append("</item>")
+        // v1.3: DLNA browsers expect a container at the root, and a
+        // container's own metadata when BrowseFlag is BrowseMetadata.
+        // Returning bare items for ObjectID 0 made Roku Media Player
+        // show nothing even when it did find the server.
+        if (browseFlag.contains("BrowseMetadata", ignoreCase = true)) {
+            when {
+                objectId == "0" -> {
+                    didl.append(didlContainer("0", "-1", "Roku Direct Remote"))
+                    count = 1
+                }
+                objectId == "video" -> {
+                    didl.append(didlContainer("video", "0", "Videos"))
+                    count = 1
+                }
+                objectId.startsWith("movie-") -> {
+                    val idx = objectId.removePrefix("movie-").toIntOrNull()
+                    if (idx != null && idx in pickedMovies.indices) {
+                        didl.append(didlItem(idx))
+                        count = 1
+                    }
+                }
+            }
+        } else if (objectId == "0") {
+            didl.append(didlContainer("video", "0", "Videos"))
+            count = 1
+        } else if (objectId == "video") {
+            for (i in pickedMovies.indices) {
+                didl.append(didlItem(i))
                 count++
             }
         } else if (objectId.startsWith("movie-")) {
             val idx = objectId.removePrefix("movie-").toIntOrNull()
             if (idx != null && idx in pickedMovies.indices) {
-                val movie = pickedMovies[idx]
-                val url = mediaUrl(idx) ?: ""
-                didl.append("""<item id="movie-$idx" parentID="0" restricted="1">""")
-                didl.append("""<dc:title>${xmlEscape(movie.name)}</dc:title>""")
-                didl.append("""<upnp:class>object.item.videoItem.movie</upnp:class>""")
-                didl.append("""<res protocolInfo="http-get:*:${movie.mime}:*" size="${movie.size}">${xmlEscape(url)}</res>""")
-                didl.append("</item>")
+                didl.append(didlItem(idx))
                 count = 1
             }
         }
