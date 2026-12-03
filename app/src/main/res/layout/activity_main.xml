@@ -341,6 +341,45 @@
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="While playing:"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/replayButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="Back 10s" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/pauseButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_primary"
+                    android:text="Pause / Play" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/seekFwdButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="Seek ▶" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="To skip further: tap ◀ or ▶ in the Remote section above while playing — that pauses and shows key-frames to scrub through — then tap OK to resume from there."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <TextView
@@ -348,7 +387,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Roku Direct Remote  •  v1.3"
+            android:text="Roku Direct Remote  •  v1.4"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
