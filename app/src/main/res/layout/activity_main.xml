@@ -243,7 +243,130 @@
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
+        <Button
+                android:id="@+id/inputPanelButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/btn_dark"
+            android:text="Keyboard &amp; Touchpad"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
 
+        <!-- Keyboard & Touchpad panel (v1.7). Hidden until the button above is tapped.
+             Touchpad on the top half, keyboard on the bottom half, voice below. -->
+        <LinearLayout
+            android:id="@+id/inputPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Touchpad"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Swipe to move, tap to select. Roku has no mouse cursor, so swipes send D-pad moves."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <FrameLayout
+                android:id="@+id/touchpadView"
+                android:layout_width="match_parent"
+                android:layout_height="260dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clickable="false"
+                    android:gravity="center"
+                    android:text="Swipe here&#10;Tap = OK"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="16sp" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Keyboard"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/keyboardInput"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_dark"
+                android:hint="Type here to send to the TV"
+                android:inputType="text"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="16sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/sendTextButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="2"
+                    android:background="@drawable/btn_primary"
+                    android:text="Send" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/backspaceButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="⌫" android:textColor="@color/text_primary"
+                    android:textSize="18sp" />
+                <Button android:id="@+id/enterButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="Enter" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/voiceButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/btn_accent"
+                android:text="Voice control"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/voiceText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Tap Voice, then say a command — pause, volume up, home, open Netflix — or just say text and it will be typed into the TV. Voice recognition usually needs internet."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+        </LinearLayout>
+            
         <!-- Play Movie (v2) -->
         <TextView
             android:layout_width="match_parent"
@@ -387,7 +510,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v1.6"
+                    android:text="Roku Direct Remote  •  v1.7"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
