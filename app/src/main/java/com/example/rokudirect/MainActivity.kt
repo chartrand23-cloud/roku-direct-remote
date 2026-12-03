@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
@@ -68,7 +69,10 @@ class MainActivity : AppCompatActivity() {
         val uri: Uri,
         val name: String,
         val mime: String,
-        val size: Long
+        val size: Long,
+        val durationMs: Long = 0,
+        val width: Int = 0,
+        val height: Int = 0
     )
 
     private val pickedMovies = mutableListOf<PickedMovie>()
@@ -109,8 +113,10 @@ class MainActivity : AppCompatActivity() {
                 val name = fileNameOf(uri)
                 val mime = mimeOf(uri, name)
                 val size = fileSizeOf(uri)
+                val info = videoInfoOf(uri)
                 if (pickedMovies.none { it.uri == uri }) {
-                    pickedMovies.add(PickedMovie(uri, name, mime, size))
+                    pickedMovies.add(PickedMovie(uri, name, mime, size,
+                                                     info.first, info.second, info.third))
                     added++
                 }
             }
@@ -420,6 +426,39 @@ class MainActivity : AppCompatActivity() {
     //    and play the movie there. Roku has NO AVTransport DLNA
     //    renderer, so a DLNA *push* will not work — do not try it.
 
+    // v1.5: Roku Media Player needs to know a file's length before
+        // it will enable pause / seek at all. Our DLNA listing gave it
+        // no duration, so Roku treated the stream as live / unknown
+        // length and ignored Play, Rev, Fwd, Right and InstantReplay.
+        // MediaMetadataRetriever reads duration + resolution from the
+        // file itself, and we now send both in the DIDL <res> element.
+        private fun videoInfoOf(uri: Uri): Triple<Long, Int, Int> {
+            return try {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(this, uri)
+            val dur = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val w = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            val h = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            retriever.release()
+            Triple(dur, w, h)
+            } catch (e: Exception) {
+            Triple(0L, 0, 0)
+            }
+        }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSec = ms / 1000
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return "%d:%02d:%02d.000".format(h, m, s)
+    }
     private fun fileNameOf(uri: Uri): String {
         var name = uri.lastPathSegment ?: "movie"
         try {
@@ -481,7 +520,8 @@ class MainActivity : AppCompatActivity() {
             "No movie chosen yet."
         } else {
             pickedMovies.mapIndexed { i, m ->
-                "${i + 1}. ${m.name} (${m.mime})"
+                val dur = if (m.durationMs > 0) " (${m.durationMs / 60000} min)" else ""
+                "${i + 1}. ${m.name} (${m.mime})$dur"
             }.joinToString("\n")
         }
     }
@@ -713,6 +753,8 @@ class MainActivity : AppCompatActivity() {
             }
             head.append("Content-Type: ${movie.mime}\r\n")
             head.append("Accept-Ranges: bytes\r\n")
+            head.append("ContentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0\r\n")
+            head.append("transferMode.dlna.org: Streaming\r\n")
             if (length >= 0) head.append("Content-Length: $length\r\n")
             head.append("Connection: close\r\n\r\n")
             out.write(head.toString().toByteArray(Charsets.UTF_8))
@@ -1086,7 +1128,17 @@ class MainActivity : AppCompatActivity() {
     private fun didlItem(idx: Int): String {
         val movie = pickedMovies[idx]
         val url = mediaUrl(idx) ?: ""
-        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:${movie.mime}:DLNA.ORG_OP=01" size="${movie.size}">${xmlEscape(url)}</res></item>"""
+        val attrs = StringBuilder()
+        if (movie.durationMs > 0) {
+            attrs.append(" duration=\"${formatDuration(movie.durationMs)}\"")
+        }
+        if (movie.width > 0 && movie.height > 0) {
+            attrs.append(" resolution=\"${movie.width}x${movie.height}\"")
+        }
+        if (movie.size > 0) {
+            attrs.append(" size=\"${movie.size}\"")
+        }
+        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:${movie.mime}:DLNA.ORG_OP=01"$attrs>${xmlEscape(url)}</res></item>"""
     }
 
     private fun browseResponse(soapBody: String): String {
