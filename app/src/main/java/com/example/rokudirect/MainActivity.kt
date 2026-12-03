@@ -721,6 +721,7 @@ class MainActivity : AppCompatActivity() {
                     val seg = rawPath.removePrefix("/media/")
                         .substringBefore('.')
                     val idx = seg.toIntOrNull()
+                    val movie = if (idx != null && idx in pickedMovies.indices) pickedMovies[idx] else null
                     if (movie == null) {
                         sendText(out, 404, "Not Found", "No such movie.", "text/plain")
                     } else {
