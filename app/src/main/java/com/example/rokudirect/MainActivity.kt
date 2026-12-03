@@ -266,7 +266,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        unregisterReceiver(receive
+        unregisterReceiver(receiver)
                            }
 
     override fun onDestroy() {
