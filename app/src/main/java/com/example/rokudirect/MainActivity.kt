@@ -481,6 +481,18 @@ class MainActivity : AppCompatActivity() {
                 val idx = c.getColumnIndex(OpenableColumns.SIZE)
                 if (idx >= 0 && c.moveToFirst()) size = c.getLong(idx)
             }
+            if (size <= 0) {
+                // v1.6: the SIZE column can be -1/0 for some files.
+                // Without a real size we send no Content-Length and
+                // Roku treats the stream as live, with no progress
+                // bar and no pause/seek. statSize is reliable.
+                try {
+                    contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        size = pfd.statSize
+                    }
+                } catch (ignored: Exception) {
+                }
+            }
             size
         } catch (e: Exception) {
             -1L
@@ -579,10 +591,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun mediaUrl(index: Int): String? {
         val ip = serverIp() ?: return null
-        return "http://$ip:$httpPort/media/$index"
+        val movie = pickedMovies.getOrNull(index) ?: return null
+        // v1.6: the URL must end in .mp4 / .mkv like a real file.
+        // Roku uses the extension to work out the format; our old
+        // /media/0 URL with no extension left it guessing, and it
+        // played the file as a generic stream with no progress bar.
+        val ext = movie.name.substringAfterLast('.', "").lowercase()
+            .takeIf { it.isNotEmpty() } ?: "mp4"
+        return "http://$ip:$httpPort/media/$index.$ext"
     }
 
-    // ---- Tiny HTTP server (port 8080) --------------------------------------
+    // v1.6: full DLNA protocol info. FLAGS 0170... tells Roku the
+    // stream supports time-based and byte-based seeking; the PN
+    // tells it the exact MP4 profile. Without these Roku ignored
+    // the duration we sent in v1.5 and showed no progress bar.
+    private fun dlnaProtocolInfo(movie: PickedMovie): String {
+        val flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
+            "DLNA.ORG_FLAGS=01700000000000000000000000000000"
+        val pn = when (movie.mime) {
+            "video/mp4" -> if (movie.height >= 720)
+                "DLNA.ORG_PN=AVC_MP4_HP_HD_AAC" else "DLNA.ORG_PN=AVC_MP4_MP_SD_AAC"
+            else -> null
+        }
+        return if (pn != null) "http-get:*:${movie.mime}:$pn;$flags"
+        else "http-get:*:${movie.mime}:$flags"
+    }
     // Serves the chosen file(s) with Range / partial-content support,
     // which Roku needs to seek. Also serves the DLNA device description
     // and ContentDirectory SOAP endpoint on the same port.
@@ -683,8 +716,11 @@ class MainActivity : AppCompatActivity() {
                     sendText(out, 200, "OK", connectionManagerResponse(), "text/xml; charset=utf-8")
                 }
                 rawPath.startsWith("/media/") -> {
-                    val idx = rawPath.removePrefix("/media/").toIntOrNull()
-                    val movie = if (idx != null && idx in pickedMovies.indices) pickedMovies[idx] else null
+                    // v1.6: URLs now end in .mp4/.mkv, so strip the
+                    // extension before parsing the index.
+                    val seg = rawPath.removePrefix("/media/")
+                        .substringBefore('.')
+                    val idx = seg.toIntOrNull()
                     if (movie == null) {
                         sendText(out, 404, "Not Found", "No such movie.", "text/plain")
                     } else {
@@ -719,8 +755,8 @@ class MainActivity : AppCompatActivity() {
         rangeHeader: String?,
         headOnly: Boolean
     ) {
-        val input = try {
-            contentResolver.openInputStream(movie.uri)
+        val pfd = try {
+            contentResolver.openFileDescriptor(movie.uri, "r")
         } catch (e: Exception) {
             sendText(out, 500, "Internal Server Error", "Cannot open file.", "text/plain")
             return
@@ -728,8 +764,10 @@ class MainActivity : AppCompatActivity() {
             sendText(out, 500, "Internal Server Error", "Cannot open file.", "text/plain")
             return
         }
-        input.use { stream ->
-            val size = movie.size
+        pfd.use {
+            val stream = java.io.FileInputStream(pfd.fileDescriptor)
+            stream.use {
+                val size = if (movie.size > 0) movie.size else pfd.statSize
             var start = 0L
             var end = if (size > 0) size - 1 else -1L
             var partial = false
@@ -760,13 +798,21 @@ class MainActivity : AppCompatActivity() {
             out.write(head.toString().toByteArray(Charsets.UTF_8))
             out.flush()
             if (headOnly) return
-            // Skip to the requested start (skip() may skip less).
-            var skipped = 0L
-            while (skipped < start) {
-                val n = stream.skip(start - skipped)
-                if (n <= 0) break
-                skipped += n
-            }
+                // v1.6: seek with the file channel, not InputStream.skip().
+                // skip() on a SAF stream can stop short or crawl through
+                // a 1GB file, so a Range request for the end of the file
+                // (where the MP4 index lives) returned the wrong bytes
+                // and Roku gave up on seeking.
+                try {
+                    stream.channel.position(start)
+                } catch (ignored: Exception) {
+                    var skipped = 0L
+                    while (skipped < start) {
+                        val n = stream.skip(start - skipped)
+                        if (n <= 0) break
+                        skipped += n
+                    }
+                }
             val buf = ByteArray(64 * 1024)
             var remaining = length
             while (true) {
@@ -781,6 +827,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             out.flush()
+            }
         }
     }
 
@@ -1081,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
   <s:Body>
     <u:GetProtocolInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1">
-      <Source>http-get:*:video/mp4:*,http-get:*:video/x-matroska:*</Source>
+      <Source>http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_SD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000</Source>
       <Sink></Sink>
     </u:GetProtocolInfoResponse>
   </s:Body>
@@ -1138,7 +1185,7 @@ class MainActivity : AppCompatActivity() {
         if (movie.size > 0) {
             attrs.append(" size=\"${movie.size}\"")
         }
-        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:${movie.mime}:DLNA.ORG_OP=01"$attrs>${xmlEscape(url)}</res></item>"""
+        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="${dlnaProtocolInfo(movie)}"$attrs>${xmlEscape(url)}</res></item>"""
     }
 
     private fun browseResponse(soapBody: String): String {
