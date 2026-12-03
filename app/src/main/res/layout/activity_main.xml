@@ -126,7 +126,7 @@
                 <Button android:id="@+id/powerButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="⏻  Power" android:textAllCaps="false"
+                    android:text="Power" android:textAllCaps="false"
                     android:textColor="@color/text_primary" android:textSize="16sp" />
                 <Button android:id="@+id/homeButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
@@ -348,7 +348,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Roku Direct Remote  •  v1.2"
+            android:text="Roku Direct Remote  •  v1.3"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
