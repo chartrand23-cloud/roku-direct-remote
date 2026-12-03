@@ -210,6 +210,15 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.dlnaButton).setOnClickListener { startDlna() }
         findViewById<Button>(R.id.stopServerButton).setOnClickListener { stopServers() }
         findViewById<Button>(R.id.mediaPlayerButton).setOnClickListener { launchApp(2213) }
+        // v1.4 "While playing" controls: Pause / Play is the ECP Play
+        // key, Back 10s is InstantReplay (rewinds ~10-25s and resumes),
+        // Seek is D-pad Right — during playback Roku pauses and shows
+        // key-frames to scrub through, then OK resumes from there.
+        // Rev/Fwd trick-play keys do not work on some DLNA files, so
+        // these are the documented Roku playback-seek path.
+        findViewById<Button>(R.id.pauseButton).setOnClickListener { sendKey("Play") }
+        findViewById<Button>(R.id.replayButton).setOnClickListener { sendKey("InstantReplay") }
+        findViewById<Button>(R.id.seekFwdButton).setOnClickListener { sendKey("Right") }
         updateMovieText()
         updateServerText()
     }
