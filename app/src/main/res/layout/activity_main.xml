@@ -49,50 +49,22 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Not connected. Discover peers, tap your TV, then Probe."
+                android:text="Enter your TV IP below, then use the remote.
                 android:textColor="@color/text_primary"
                 android:textSize="15sp" />
         </LinearLayout>
 
-        <!-- Connect -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="Connect"
-            android:textColor="@color/text_primary"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/discoverButton"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/btn_primary"
-            android:text="1.  Discover Wi-Fi Direct peers"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp" />
-
-        <Button
-            android:id="@+id/probeButton"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/btn_dark"
-            android:text="2.  Probe for Roku on port 8060"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp" />
+        <!-- v1.9: Wi-Fi Direct never worked — the app talks to the TV
+             directly over the hotspot by IP. The Discover / Probe
+             buttons are removed; just keep the TV IP below. -->
 
         <EditText
             android:id="@+id/ipField"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="24dp"
             android:background="@drawable/card_bg"
-            android:hint="TV IP (manual fallback)"
+            android:hint="TV IP"
             android:inputType="text"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
@@ -287,7 +259,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="260dp"
                 android:layout_marginTop="8dp"
-                android:background="@drawable/btn_dark">
+                android:background="@drawable/touchpad_bg">
 
                 <TextView
                     android:layout_width="match_parent"
@@ -314,7 +286,7 @@
                 android:layout_height="56dp"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/btn_dark"
-                android:hint="Type here to send to the TV"
+                android:hint="Type here — it goes to the TV as you type"
                 android:inputType="text"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
@@ -322,29 +294,8 @@
                 android:textColorHint="@color/text_muted"
                 android:textSize="16sp" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-                <Button android:id="@+id/sendTextButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="2"
-                    android:background="@drawable/btn_primary"
-                    android:text="Send" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-                <Button android:id="@+id/backspaceButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/btn_dark"
-                    android:text="⌫" android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
-                <Button android:id="@+id/enterButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/btn_dark"
-                    android:text="Enter" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-            </LinearLayout>
+                <!-- v1.9: keyboard now types live as you type, so the
+                 Send / Backspace / Enter buttons are removed. -->
 
             <Button
                 android:id="@+id/voiceButton"
@@ -362,7 +313,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Tap Voice, then say a command — pause, volume up, home, open Netflix — or just say text and it will be typed into the TV. Voice recognition usually needs internet."
+                android:text="Tap Voice, then say an app — Live TV, Media Player, Netflix, Apple TV, Crave, Paramount+, Roku Channel, YouTube, Tubi, Disney+, Prime Video — or a command like pause, volume up, home. Anything else you say is typed into the TV. Voice recognition usually needs internet."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -421,16 +372,7 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
-            <Button
-                android:id="@+id/playOnRokuButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/btn_primary"
-                android:text="▶  Play on TV (try Play on Roku)"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+            <!-- v1.9: Play on TV removed — Play on Roku is dead on OS 16. -->
 
             <Button
                 android:id="@+id/dlnaButton"
@@ -464,37 +406,9 @@
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="While playing:"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
-                <Button android:id="@+id/replayButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
-                    android:background="@drawable/btn_dark"
-                    android:text="Back 10s" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-                <Button android:id="@+id/pauseButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
-                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
-                    android:background="@drawable/btn_primary"
-                    android:text="Pause / Play" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-                <Button android:id="@+id/seekFwdButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
-                    android:background="@drawable/btn_dark"
-                    android:text="Seek ▶" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="16sp" />
-            </LinearLayout>
+            <!-- v1.9: While playing row removed — Back 10s, Pause/Play
+                 and Seek did not work on DLNA movies. The main remote
+                 Play / Rev / Fwd buttons do pause and seek now. -->
 
             <TextView
                 android:layout_width="match_parent"
@@ -510,7 +424,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v1.7"
+                    android:text="Roku Direct Remote  •  v1.9"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
