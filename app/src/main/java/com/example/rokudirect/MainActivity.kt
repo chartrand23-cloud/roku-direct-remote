@@ -20,6 +20,8 @@ import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.WindowManager
 import android.view.MotionEvent
 import android.view.View
@@ -195,10 +197,8 @@ class MainActivity : AppCompatActivity() {
         manager = getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
         channel = manager.initialize(this, mainLooper, null)
 
-        findViewById<Button>(R.id.discoverButton).setOnClickListener {
-            ensurePermissionThen { discover() }
-        }
-        findViewById<Button>(R.id.probeButton).setOnClickListener { probe() }
+                // v1.9: Wi-Fi Direct Discover / Probe buttons removed — they
+        // never worked. The app talks to the TV directly by IP.
 
         // Remote buttons: key name is the ECP key value.
         bindKey(R.id.powerButton, "PowerOff")   // toggles via TV; see note below
@@ -223,19 +223,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.pickMovieButton).setOnClickListener {
             pickMoviesLauncher.launch(arrayOf("video/*"))
         }
-        findViewById<Button>(R.id.playOnRokuButton).setOnClickListener { playOnRoku() }
         findViewById<Button>(R.id.dlnaButton).setOnClickListener { startDlna() }
         findViewById<Button>(R.id.stopServerButton).setOnClickListener { stopServers() }
         findViewById<Button>(R.id.mediaPlayerButton).setOnClickListener { launchApp(2213) }
-        // v1.4 "While playing" controls: Pause / Play is the ECP Play
-        // key, Back 10s is InstantReplay (rewinds ~10-25s and resumes),
-        // Seek is D-pad Right — during playback Roku pauses and shows
-        // key-frames to scrub through, then OK resumes from there.
-        // Rev/Fwd trick-play keys do not work on some DLNA files, so
-        // these are the documented Roku playback-seek path.
-        findViewById<Button>(R.id.pauseButton).setOnClickListener { sendKey("Play") }
-        findViewById<Button>(R.id.replayButton).setOnClickListener { sendKey("InstantReplay") }
-        findViewById<Button>(R.id.seekFwdButton).setOnClickListener { sendKey("Right") }
+                // v1.9: Play on TV button and While playing row removed —
+        // Play on Roku is dead on OS 16, and Back 10s / Pause-Play /
+        // Seek never worked on DLNA movies. The main remote's Play /
+        // Rev / Fwd buttons do pause and seek now.
         // v1.7 Keyboard / Touchpad / Voice panel: a button under the
         // regular remote opens it. Touchpad on the top half of the
         // panel, keyboard on the bottom half, voice below that.
@@ -443,17 +437,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+        // v1.9: live typing, ported from the other agent's build.
+    // Every character goes to the TV as you type it, and deleting
+    // a character sends Backspace — so there are no Send, Backspace
+    // or Enter buttons any more.
     private fun setupKeyboard() {
         val input = findViewById<EditText>(R.id.keyboardInput)
-        findViewById<Button>(R.id.sendTextButton).setOnClickListener {
-            val text = input.text?.toString() ?: ""
-            if (text.isNotEmpty()) {
-                sendTypedText(text)
-                input.text?.clear()
+        var lastText = ""
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val newText = s?.toString() ?: ""
+                val oldText = lastText
+                lastText = newText
+                var common = 0
+                while (common < oldText.length && common < newText.length &&
+                    oldText[common] == newText[common]) common++
+                val deletions = oldText.length - common
+                val additions = newText.substring(common)
+                if (deletions == 0 && additions.isEmpty()) return
+                executor.execute {
+                    repeat(deletions) {
+                        val ip = targetIp ?: ipField.text?.toString()?.trim()
+                            ?: return@execute
+                        postCode("/keypress/Backspace", ip)
+                        Thread.sleep(60)
+                    }
+                    for (ch in additions) {
+                        val ip = targetIp ?: ipField.text?.toString()?.trim()
+                            ?: continue
+                        val enc = URLEncoder.encode(ch.toString(), "UTF-8")
+                            .replace("+", "%20")
+                        postCode("/keypress/Lit_$enc", ip)
+                        Thread.sleep(60)
+                    }
+                }
             }
-        }
-        findViewById<Button>(R.id.backspaceButton).setOnClickListener { sendKey("Backspace") }
-        findViewById<Button>(R.id.enterButton).setOnClickListener { sendKey("Enter") }
+        })
     }
 
     private fun sendTypedText(text: String) {
