@@ -28,10 +28,29 @@
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
+        <!-- v2.0: Status and TV IP are hidden until the button below is tapped. -->
+        <Button
+            android:id="@+id/statusToggleButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/btn_dark"
+            android:text="Show status &amp; TV IP"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <LinearLayout
+            android:id="@+id/statusPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/card_bg"
             android:orientation="vertical"
             android:padding="14dp">
@@ -62,7 +81,7 @@
             android:id="@+id/ipField"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/card_bg"
             android:hint="TV IP"
             android:inputType="text"
@@ -72,6 +91,7 @@
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_muted"
             android:textSize="16sp" />
+        </LinearLayout>
 
         <!-- Remote -->
         <TextView
@@ -195,6 +215,25 @@
                     android:textColor="@color/text_primary" android:textSize="18sp" />
             </LinearLayout>
 
+            <!-- v2.0: small voice / keyboard icon buttons under the volume controls. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/voiceIconButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="🎙" android:textColor="@color/text_primary"
+                    android:textSize="24sp" />
+                <Button android:id="@+id/keyboardIconButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="⌨" android:textColor="@color/text_primary"
+                    android:textSize="24sp" />
+            </LinearLayout>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -206,123 +245,95 @@
                     android:text="Netflix" android:textAllCaps="false"
                     android:textColor="@color/netflix_red" android:textSize="16sp"
                     android:textStyle="bold" />
-                <Button android:id="@+id/primeButton" android:layout_width="0dp"
+                <Button android:id="@+id/disneyButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
-                    android:text="Prime Video" android:textAllCaps="false"
+                    android:text="Disney+" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/youtubeButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="YouTube" android:textAllCaps="false"
+                    android:textColor="@color/netflix_red" android:textSize="16sp"
+                    android:textStyle="bold" />
+                <Button android:id="@+id/paramountButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="Paramount+" android:textAllCaps="false"
                     android:textColor="@color/prime_blue" android:textSize="16sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <Button android:id="@+id/searchButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:background="@drawable/btn_dark"
+                    android:text="Search" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+                <Button android:id="@+id/liveTvButton" android:layout_width="0dp"
+                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="Live TV" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
         </LinearLayout>
-        <Button
-                android:id="@+id/inputPanelButton"
+        <!-- v2.0: touchpad removed entirely; the Keyboard & Touchpad
+             panel is gone. Two small icon buttons (mic / keyboard) sit
+             under the volume controls instead. The typing field stays
+             hidden until the keyboard button opens it. -->
+        <EditText
+            android:id="@+id/keyboardInput"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/btn_dark"
-            android:text="Keyboard &amp; Touchpad"
+            android:hint="Type here — it goes to the TV as you type"
+            android:inputType="text"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_muted"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <!-- v2.0: Play Movie section is hidden until the button below is tapped. -->
+        <Button
+            android:id="@+id/playMovieToggleButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/btn_dark"
+            android:text="▶  Play Movie"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
 
-        <!-- Keyboard & Touchpad panel (v1.7). Hidden until the button above is tapped.
-             Touchpad on the top half, keyboard on the bottom half, voice below. -->
         <LinearLayout
-            android:id="@+id/inputPanel"
+            android:id="@+id/playMoviePanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/card_bg"
             android:orientation="vertical"
-            android:padding="14dp"
             android:visibility="gone">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Touchpad"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Swipe to move, tap to select. Roku has no mouse cursor, so swipes send D-pad moves."
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
-
-            <FrameLayout
-                android:id="@+id/touchpadView"
-                android:layout_width="match_parent"
-                android:layout_height="260dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/touchpad_bg">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:clickable="false"
-                    android:gravity="center"
-                    android:text="Swipe here&#10;Tap = OK"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="16sp" />
-            </FrameLayout>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="Keyboard"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <EditText
-                android:id="@+id/keyboardInput"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/btn_dark"
-                android:hint="Type here — it goes to the TV as you type"
-                android:inputType="text"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
-                android:textSize="16sp" />
-
-                <!-- v1.9: keyboard now types live as you type, so the
-                 Send / Backspace / Enter buttons are removed. -->
-
-            <Button
-                android:id="@+id/voiceButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/btn_accent"
-                android:text="Voice control"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/voiceText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Tap Voice, then say an app — Live TV, Media Player, Netflix, Apple TV, Crave, Paramount+, Roku Channel, YouTube, Tubi, Disney+, Prime Video — or a command like pause, volume up, home. Anything else you say is typed into the TV. Voice recognition usually needs internet."
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
-        </LinearLayout>
-            
-        <!-- Play Movie (v2) -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="8dp"
             android:text="🎬  Play Movie (no mirroring)"
             android:textColor="@color/text_primary"
             android:textSize="17sp"
@@ -418,13 +429,14 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
         </LinearLayout>
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v1.9"
+                    android:text="Roku Direct Remote  •  v2.0"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
