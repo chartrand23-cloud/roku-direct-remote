@@ -383,7 +383,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendKey(key: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
-        if (ip.isNullOrEmpty()) { toast("No target IP yet — Probe first."); return }
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/keypress/$key", ip)
     }
     // ---- v1.7 Keyboard / Touchpad / Voice ----------------------------------
@@ -543,10 +543,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+        // v1.9: voice now opens 11 apps. App IDs are the Roku channel
+    // IDs; Live TV is the TV tuner input (tvinput.dtv). Crave's
+    // channel ID was not published anywhere I could find, so voice
+    // opens Roku Search and types "Crave" instead — pick it on the
+    // TV. Paramount+ is 31440 in most listings; if it does not open,
+    // tell me and I will switch it to 57665.
     private fun handleVoiceCommand(heard: String) {
         val s = heard.lowercase(Locale.getDefault()).trim()
         when {
+            s.contains("live tv") || s.contains("tv guide") || s == "guide" ->
+                launchApp("tvinput.dtv")
+            s.contains("media player") -> launchApp(2213)
+            s.contains("roku channel") -> launchApp(151908)
             s.contains("netflix") -> launchApp(12)
+            s.contains("apple tv") -> launchApp(551012)
+            s.contains("crave") -> searchForApp("Crave")
+            s.contains("paramount") -> launchApp(31440)
+            s.contains("youtube") -> launchApp(837)
+            s.contains("tubi") -> launchApp(41468)
+            s.contains("disney") -> launchApp(291097)
             s.contains("prime") -> launchApp(13)
             s.contains("volume up") || s == "louder" -> sendKey("VolumeUp")
             s.contains("volume down") || s == "quieter" -> sendKey("VolumeDown")
@@ -566,9 +582,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+        private fun searchForApp(name: String) {
+        sendKey("Search")
+        executor.execute {
+            Thread.sleep(900)
+            for (ch in name) {
+                val ip = targetIp ?: ipField.text?.toString()?.trim() ?: continue
+                val enc = URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20")
+                postCode("/keypress/Lit_$enc", ip)
+                Thread.sleep(60)
+            }
+        }
+        }
+
+            private fun launchApp(id: String) {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        post("/launch/$id", ip)
+            }
+
     private fun launchApp(id: Int) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
-        if (ip.isNullOrEmpty()) { toast("No target IP yet — Probe first."); return }
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/launch/$id", ip)
     }
 
@@ -1459,7 +1494,7 @@ class MainActivity : AppCompatActivity() {
         }
         val tvIp = targetIp ?: ipField.text?.toString()?.trim()
         if (tvIp.isNullOrEmpty()) {
-            toast("No target IP yet — Probe first.")
+            toast("No TV IP yet — enter it above.")
             return
         }
         if (!startHttpServer()) return
