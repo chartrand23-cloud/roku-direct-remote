@@ -2,10 +2,10 @@ package com.example.rokudirect
 
 import android.Manifest
 import android.content.BroadcastReceiver
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -23,11 +23,9 @@ import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.WindowManager
-import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -217,7 +215,11 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.muteButton, "VolumeMute")
 
         findViewById<Button>(R.id.netflixButton).setOnClickListener { launchApp(12) }
-        findViewById<Button>(R.id.primeButton).setOnClickListener { launchApp(13) }
+        findViewById<Button>(R.id.disneyButton).setOnClickListener { launchApp(291097) }
+        findViewById<Button>(R.id.youtubeButton).setOnClickListener { launchApp(837) }
+        findViewById<Button>(R.id.paramountButton).setOnClickListener { launchApp(31440) }
+        findViewById<Button>(R.id.searchButton).setOnClickListener { sendKey("Search") }
+        findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
         findViewById<Button>(R.id.pickMovieButton).setOnClickListener {
@@ -230,19 +232,32 @@ class MainActivity : AppCompatActivity() {
         // Play on Roku is dead on OS 16, and Back 10s / Pause-Play /
         // Seek never worked on DLNA movies. The main remote's Play /
         // Rev / Fwd buttons do pause and seek now.
-        // v1.7 Keyboard / Touchpad / Voice panel: a button under the
-        // regular remote opens it. Touchpad on the top half of the
-        // panel, keyboard on the bottom half, voice below that.
-        val inputPanel = findViewById<LinearLayout>(R.id.inputPanel)
-        findViewById<Button>(R.id.inputPanelButton).setOnClickListener {
-            val show = inputPanel.visibility != View.VISIBLE
-            inputPanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "Hide Keyboard & Touchpad"
-            else "Keyboard & Touchpad"
-        }
-        setupTouchpad()
+        // v2.0: touchpad removed entirely. Two small icon buttons under
+        // the volume controls: mic = voice, keyboard = type to the TV.
+        // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
-        findViewById<Button>(R.id.voiceButton).setOnClickListener { startVoice() }
+        findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
+        findViewById<Button>(R.id.keyboardIconButton).setOnClickListener {
+            val input = findViewById<EditText>(R.id.keyboardInput)
+            input.visibility = View.VISIBLE
+            input.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+        val statusPanel = findViewById<LinearLayout>(R.id.statusPanel)
+        findViewById<Button>(R.id.statusToggleButton).setOnClickListener {
+            val show = statusPanel.visibility != View.VISIBLE
+            statusPanel.visibility = if (show) View.VISIBLE else View.GONE
+            (it as Button).text = if (show) "Hide status & TV IP"
+            else "Show status & TV IP"
+        }
+        val playMoviePanel = findViewById<LinearLayout>(R.id.playMoviePanel)
+        findViewById<Button>(R.id.playMovieToggleButton).setOnClickListener {
+            val show = playMoviePanel.visibility != View.VISIBLE
+            playMoviePanel.visibility = if (show) View.VISIBLE else View.GONE
+            (it as Button).text = if (show) "▼  Play Movie"
+            else "▶  Play Movie"
+        }
         updateMovieText()
         updateServerText()
     }
@@ -386,56 +401,11 @@ class MainActivity : AppCompatActivity() {
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/keypress/$key", ip)
     }
-    // ---- v1.7 Keyboard / Touchpad / Voice ----------------------------------
-    // Roku has no mouse cursor, so the touchpad sends D-pad moves:
-    // swipe = move, tap = OK. The keyboard sends Roku Lit_ keys,
-    // one character at a time, which is what the TV's search boxes
-    // expect. Voice uses Android speech recognition: a known
-    // command runs it, anything else is typed as text.
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupTouchpad() {
-        val pad = findViewById<FrameLayout>(R.id.touchpadView)
-        var downX = 0f
-        var downY = 0f
-        var lastX = 0f
-        var lastY = 0f
-        var downTime = 0L
-        var moved = false
-        pad.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.x; downY = ev.y
-                    lastX = ev.x; lastY = ev.y
-                    downTime = System.currentTimeMillis(); moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = ev.x - lastX
-                    val dy = ev.y - lastY
-                    if (kotlin.math.abs(dx) > 70 || kotlin.math.abs(dy) > 70) {
-                        if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                            sendKey(if (dx > 0) "Right" else "Left")
-                        } else {
-                            sendKey(if (dy > 0) "Down" else "Up")
-                        }
-                        lastX = ev.x; lastY = ev.y; moved = true
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val dx = ev.x - downX
-                    val dy = ev.y - downY
-                    if (!moved && kotlin.math.abs(dx) < 25 && kotlin.math.abs(dy) < 25 &&
-                        System.currentTimeMillis() - downTime < 400) {
-                        sendKey("Select")
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
-    }
+    // ---- v2.0 Keyboard / Voice -----------------------------------------
+    // Touchpad removed in v2.0 (no real use for it). The keyboard sends
+    // Roku Lit_ keys, one character at a time, which is what the TV's
+    // search boxes expect. Voice uses Android speech recognition: a
+    // known command runs it, anything else is typed as text.
 
         // v1.9: live typing, ported from the other agent's build.
     // Every character goes to the TV as you type it, and deleting
@@ -549,9 +519,40 @@ class MainActivity : AppCompatActivity() {
     // opens Roku Search and types "Crave" instead — pick it on the
     // TV. Paramount+ is 31440 in most listings; if it does not open,
     // tell me and I will switch it to 57665.
+    // v2.0: voice volume numbers. Roku ECP has no set-volume command,
+    // only VolumeUp/VolumeDown steps, so "set volume to N" goes down to
+    // 0 (100 downs) then up N steps; "volume up/down N" repeats N times.
+    private fun repeatKey(key: String, n: Int) {
+        val count = n.coerceIn(1, 100)
+        executor.execute {
+            repeat(count) {
+                val ip = targetIp ?: ipField.text?.toString()?.trim()
+                    ?: return@execute
+                postCode("/keypress/$key", ip)
+                Thread.sleep(80)
+            }
+        }
+    }
+
+    private fun setVolume(n: Int) {
+        val target = n.coerceIn(0, 100)
+        executor.execute {
+            val ip = targetIp ?: ipField.text?.toString()?.trim()
+                ?: return@execute
+            repeat(100) { postCode("/keypress/VolumeDown", ip); Thread.sleep(50) }
+            repeat(target) { postCode("/keypress/VolumeUp", ip); Thread.sleep(50) }
+            runOnUiThread { setStatus("Volume set to $target") }
+        }
+    }
+
     private fun handleVoiceCommand(heard: String) {
         val s = heard.lowercase(Locale.getDefault()).trim()
+        val num = Regex("\\d+").find(s)?.value?.toIntOrNull()
         when {
+            num != null && s.contains("volume") && (s.contains("to") || s.contains("set")) ->
+                setVolume(num)
+            num != null && s.contains("volume up") -> repeatKey("VolumeUp", num)
+            num != null && s.contains("volume down") -> repeatKey("VolumeDown", num)
             s.contains("live tv") || s.contains("tv guide") || s == "guide" ->
                 launchApp("tvinput.dtv")
             s.contains("media player") -> launchApp(2213)
