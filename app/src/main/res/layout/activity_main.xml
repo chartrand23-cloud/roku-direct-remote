@@ -155,60 +155,84 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
                 <Button android:id="@+id/powerButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:drawableStart="@drawable/ic_power"
                     android:drawablePadding="6dp"
                     android:text="Power" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="15sp" />
+                    android:textColor="@color/text_primary" android:textSize="14sp" />
                 <Button android:id="@+id/homeButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:text="⌂  Home" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="15sp" />
+                    android:textColor="@color/text_primary" android:textSize="14sp" />
                 <Button android:id="@+id/backButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:text="←  Back" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="15sp" />
+                    android:textColor="@color/text_primary" android:textSize="14sp" />
             </LinearLayout>
 
-            <!-- D-pad -->
-            <Button android:id="@+id/upButton" android:layout_width="match_parent"
-                android:layout_height="48dp" android:layout_marginTop="14dp"
-                android:background="@drawable/btn_dark"
-                android:text="▲" android:textColor="@color/text_primary"
-                android:textSize="20sp" />
+            <!-- D-pad: proper cross — Up and Down are the same width as
+                 the Left / Right / OK buttons (centred middle column),
+                 not full-width bars. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+                <View android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1" />
+                <Button android:id="@+id/upButton" android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="▲" android:textColor="@color/roku_accent"
+                    android:textSize="20sp" />
+                <View android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1" />
+            </LinearLayout>
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/leftButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="◀" android:textColor="@color/text_primary"
+                    android:text="◀" android:textColor="@color/roku_accent"
                     android:textSize="20sp" />
                 <Button android:id="@+id/selectButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_circle"
                     android:text="OK" android:textAllCaps="false"
                     android:textColor="@color/text_primary" android:textSize="18sp"
                     android:textStyle="bold" />
                 <Button android:id="@+id/rightButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="▶" android:textColor="@color/text_primary"
+                    android:text="▶" android:textColor="@color/roku_accent"
                     android:textSize="20sp" />
             </LinearLayout>
-            <Button android:id="@+id/downButton" android:layout_width="match_parent"
-                android:layout_height="48dp" android:layout_marginTop="8dp"
-                android:background="@drawable/btn_dark"
-                android:text="▼" android:textColor="@color/text_primary"
-                android:textSize="20sp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+                <View android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1" />
+                <Button android:id="@+id/downButton" android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_dark"
+                    android:text="▼" android:textColor="@color/roku_accent"
+                    android:textSize="20sp" />
+                <View android:layout_width="0dp"
+                    android:layout_height="44dp" android:layout_weight="1" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -216,21 +240,24 @@
                 android:layout_marginTop="14dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/rewindButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Rewind"
-                    android:drawableTop="@drawable/ic_rewind" />
+                    android:drawableTop="@drawable/ic_rewind"
+                    android:drawableTint="@color/roku_accent" />
                 <Button android:id="@+id/playButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_primary"
                     android:contentDescription="Play / Pause"
-                    android:drawableTop="@drawable/ic_play_pause" />
+                    android:drawableTop="@drawable/ic_play_pause"
+                    android:drawableTint="@color/roku_accent" />
                 <Button android:id="@+id/forwardButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Fast forward"
-                    android:drawableTop="@drawable/ic_fast_forward" />
+                    android:drawableTop="@drawable/ic_fast_forward"
+                    android:drawableTint="@color/roku_accent" />
             </LinearLayout>
 
             <!-- v3.1: the two physical-remote buttons that were missing:
@@ -241,16 +268,18 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/replayButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Instant replay"
-                    android:drawableTop="@drawable/ic_replay" />
+                    android:drawableTop="@drawable/ic_replay"
+                    android:drawableTint="@color/roku_accent" />
                 <Button android:id="@+id/optionsButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Options"
-                    android:drawableTop="@drawable/ic_star" />
+                    android:drawableTop="@drawable/ic_star"
+                    android:drawableTint="@color/roku_accent" />
             </LinearLayout>
 
             <LinearLayout
@@ -259,21 +288,24 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/volDownButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_height="48dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Volume down"
-                    android:drawableTop="@drawable/ic_volume_down" />
+                    android:drawableTop="@drawable/ic_volume_down"
+                    android:drawableTint="@color/accent_teal" />
                 <Button android:id="@+id/muteButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_height="48dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Mute"
-                    android:drawableTop="@drawable/ic_volume_mute" />
+                    android:drawableTop="@drawable/ic_volume_mute"
+                    android:drawableTint="@color/accent_teal" />
                 <Button android:id="@+id/volUpButton" android:layout_width="0dp"
-                    android:layout_height="56dp" android:layout_weight="1"
+                    android:layout_height="48dp" android:layout_weight="1"
                     android:background="@drawable/btn_primary"
                     android:contentDescription="Volume up"
-                    android:drawableTop="@drawable/ic_volume_up" />
+                    android:drawableTop="@drawable/ic_volume_up"
+                    android:drawableTint="@color/accent_teal" />
             </LinearLayout>
 
             <!-- v2.0: small voice / keyboard icon buttons under the volume controls. -->
@@ -283,22 +315,25 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/voiceIconButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="🎙" android:textColor="@color/text_primary"
-                    android:textSize="24sp" />
+                    android:contentDescription="Voice control"
+                    android:drawableTop="@drawable/ic_mic"
+                    android:drawableTint="@color/roku_accent" />
                 <Button android:id="@+id/keyboardIconButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
-                    android:text="⌨" android:textColor="@color/text_primary"
-                    android:textSize="24sp" />
+                    android:contentDescription="Keyboard"
+                    android:drawableTop="@drawable/ic_keyboard"
+                    android:drawableTint="@color/accent_teal" />
                 <Button android:id="@+id/privateListeningButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Private listening"
-                    android:drawableTop="@drawable/ic_headphones" />
+                    android:drawableTop="@drawable/ic_headphones"
+                    android:drawableTint="@color/accent_teal" />
             </LinearLayout>
 
             <LinearLayout
@@ -307,17 +342,17 @@
                 android:layout_marginTop="14dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/netflixButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:text="Netflix" android:textAllCaps="false"
-                    android:textColor="@color/netflix_red" android:textSize="15sp"
+                    android:textColor="@color/netflix_red" android:textSize="14sp"
                     android:textStyle="bold" />
                 <Button android:id="@+id/disneyButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:text="Disney+" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="15sp"
+                    android:textColor="@color/text_primary" android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -327,17 +362,17 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/youtubeButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:text="YouTube" android:textAllCaps="false"
-                    android:textColor="@color/netflix_red" android:textSize="15sp"
+                    android:textColor="@color/netflix_red" android:textSize="14sp"
                     android:textStyle="bold" />
                 <Button android:id="@+id/paramountButton" android:layout_width="0dp"
-                    android:layout_height="48dp" android:layout_weight="1"
+                    android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:text="Paramount+" android:textAllCaps="false"
-                    android:textColor="@color/prime_blue" android:textSize="15sp"
+                    android:textColor="@color/prime_blue" android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -347,10 +382,10 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
                 <Button android:id="@+id/liveTvButton" android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/btn_dark"
                     android:text="Live TV" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="15sp" />
+                    android:textColor="@color/success_green" android:textSize="14sp" />
             </LinearLayout>
         </LinearLayout>
         <!-- v2.0: touchpad removed entirely; the Keyboard & Touchpad
@@ -497,7 +532,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v3.2"
+                    android:text="Roku Direct Remote  •  v3.3"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
