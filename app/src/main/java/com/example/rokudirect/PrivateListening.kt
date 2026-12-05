@@ -257,6 +257,56 @@ import kotlin.random.Random
 //      test; that may just be louder content, and the drop
 //      counts will say whether the new write path roughened it.
 //
+//  14. v3.14: v3.13's test proved the app is perfect on its side
+//      and the TV still ends the stream — mean step 4% of peak
+//      (smooth clean audio), WS open the whole time (pings 4),
+//      0% loss, 0 frames/bytes dropped, and the auto-recovery
+//      WORKS (the stream resumed after re-set-audio-output,
+//      then stopped again). Two streams arrived: seq 0..991
+//      (~992 packets, ~10 s), then after the retry a second
+//      stream (~561 packets, ~5.6 s) — stream lengths vary, so
+//      there is no fixed ~16 s timeout; the TV just ends the
+//      stream after a while and a fresh set-audio-output
+//      restarts it. Three changes: (a) the Receiver Report now
+//      reports the TRUTH per RFC 3550 — the TV's SSRC (0, from
+//      the RTP header), fraction lost, cumulative packets lost,
+//      and the extended highest sequence number actually
+//      received — instead of RPListening's fixed all-zero bytes
+//      (81 C9 00 07 + 28 zeros). The v3.10 note that blamed the
+//      fuller RR for the ~3.6 s stop was wrong: that stop was
+//      the slow loop (fixed in v3.12), not the RR — and OS 16
+//      may read an all-zero RR as "this client receives
+//      nothing" and end the stream after a grace period, which
+//      matches every test. Same 32-byte layout, same header,
+//      same destination (TV:5150 only), same 5 s interval.
+//      (b) Faster, repeated auto-recovery: retry after 2 s of
+//      RTP silence (was 10 s — the TV sends continuously at
+//      100 packets/s even in quiet scenes, so 2 s of silence
+//      means the stream ended), up to 10 retries per session
+//      (was 1), at most one retry per 15 s window unless the
+//      previous retry already brought RTP back; fail only when
+//      the WebSocket closes, retries run out, or no RTP arrives
+//      for 30 s after the last retry. The status reports
+//      "retries: N" and how many retries resumed the stream.
+//      (c) Per-stream sequence/loss tracking and decoded-vs-
+//      written accounting. The v3.13 status also exposed an
+//      accounting gap: 1552 frames decoded but only 1067520
+//      bytes written (556 frames' worth) with 0 dropped — and
+//      the counter is NEVER reset anywhere in the code (only
+//      the declaration and +=), so the gap is real but was
+//      invisible from the status (the failure reason proves the
+//      written bytes came almost entirely from the second
+//      stream; the first stream's ~991 decoded frames are
+//      unaccounted for). v3.14 counts decoded PCM bytes
+//      separately (sum of MediaCodec output sizes) and
+//      snapshots decoded/written per stream, so the next test
+//      is decisive about where the bytes go; it also resets
+//      the presentation-timestamp anchor when a new stream
+//      starts (a stale anchor from stream 1 would make stream
+//      2's timestamps wrap to ~2^32 and confuse the decoder).
+//      Loss is now summed over each stream's span instead of
+//      one global range.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -557,12 +607,20 @@ class PrivateListeningSession(
         private const val PLAYBACK_STALL_MS = 10_000L
         private const val RR_INTERVAL_MS = 5_000L
         // v3.13: WebSocket heartbeat + stall auto-recovery. Ping
-        // the ecp-session every 10 s; when RTP has been silent
-        // for 10 s and the WS is still open, re-send
-        // set-audio-output once and give the TV 15 s to resume.
+        // the ecp-session every 10 s.
+        // v3.14: retry after 2 s of RTP silence (was 10 s) and
+        // up to 10 times per session (was once) — the TV ends
+        // the stream after a while but resumes on a fresh
+        // set-audio-output, and it sends continuously at 100
+        // packets/s even in quiet scenes, so 2 s of silence
+        // means the stream ended. At most one retry per 15 s
+        // window unless the previous retry already brought RTP
+        // back; fail only when the WS closes, retries run out,
+        // or no RTP arrives for 30 s after the last retry.
         private const val WS_PING_INTERVAL_MS = 10_000L
-        private const val RTP_STALL_RETRY_MS = 10_000L
+        private const val RTP_STALL_RETRY_MS = 2_000L
         private const val RESUME_WAIT_MS = 15_000L
+        private const val MAX_SAO_RETRIES = 10
         // v3.9: packets each decoder config gets to prove itself
         // before the chain moves on (200 packets ≈ 2 s at the
         // 100 packets/s the TV sends; 4 configs ≈ 8 s, inside
@@ -715,15 +773,19 @@ class PrivateListeningSession(
     @Volatile private var rtcpSendErrors = 0
     @Volatile private var lastRtcpSendError = ""
     // v3.13: WebSocket heartbeat (pings sent) + stall
-    // auto-recovery state. saoRetrySent: the one re-send of
-    // set-audio-output after an RTP stall; saoRetryAt: when it
-    // went out; rtpResumedAfterRetry: whether any RTP arrived
-    // after it (set in receiveLoop).
+    // auto-recovery state.
+    // v3.14: up to MAX_SAO_RETRIES re-sends of
+    // set-audio-output per session (was one). saoRetryCount:
+    // how many went out; saoRetryAt: when the latest went out;
+    // rtpResumedAfterRetry: whether any RTP arrived after the
+    // latest one (reset on every retry, set in receiveLoop);
+    // resumeCount: how many retries brought RTP back.
     private var lastPingAt = 0L
     @Volatile private var pingSentCount = 0
-    private var saoRetrySent = false
+    private var saoRetryCount = 0
     private var saoRetryAt = 0L
     @Volatile private var rtpResumedAfterRetry = false
+    @Volatile private var resumeCount = 0
 
     // v3.12: receive-loop throughput (see file header, item
     // 12) — RTP sequence tracking (16-bit, wraps) + loop rate
@@ -732,10 +794,36 @@ class PrivateListeningSession(
     // codec had no input buffer for; pcmQueue holds PCM the
     // track could not take yet. Both are bounded and drop
     // the oldest when full — reception never waits on them.
-    private var firstSeq: Int? = null
-    private var lastSeqRaw = -1
-    private var seqHighestExtended = 0L
+    // v3.14: RTP sequence tracking PER STREAM (see file header,
+    // item 14). The TV ends the stream after a while and a fresh
+    // set-audio-output starts a new one with the sequence back
+    // at 0, so one global first..highest range is meaningless
+    // across restarts — loss is summed over each stream's span
+    // (completedExpected/completedReceived) plus the current
+    // stream's. streamSummaries holds one line per finished
+    // stream for the failure status.
+    private var streamCount = 0
+    private var streamFirstSeq: Int? = null
+    private var streamLastSeqRaw = -1
+    private var streamHighestExtended = 0L
+    private var streamPackets = 0
+    private var completedExpected = 0L
+    private var completedReceived = 0
     private var firstRtpAtMs = 0L
+    // v3.14: decoded-vs-written accounting (see header item
+    // 14). pcmBytesDecoded sums info.size for every output
+    // buffer the decoder produced; pcmBytesWritten sums what
+    // actually reached the AudioTrack. The v3.13 test showed
+    // 1552 frames decoded but only 1067520 bytes written (556
+    // frames' worth) with 0 dropped — and the counter is never
+    // reset, so the gap is real but was invisible. Snapshotted
+    // per stream, these totals make the next test decisive
+    // about where the bytes go.
+    @Volatile private var pcmBytesDecoded = 0L
+    private var streamStartOutputBuffers = 0L
+    private var streamStartPcmDecoded = 0L
+    private var streamStartPcmWritten = 0L
+    private val streamSummaries = mutableListOf<String>()
     @Volatile private var udpRxBufSize = 0
     @Volatile private var framesDroppedPending = 0L
     @Volatile private var pcmBytesDropped = 0L
@@ -1001,13 +1089,14 @@ class PrivateListeningSession(
         // whether the decoder outputs noise, and whether the
         // payload slice starts at the right byte.
         val rtpAgo = (System.currentTimeMillis() - lastRtpAt) / 1000
-        // v3.13: the stall auto-recovery outcome — did the TV
-        // resume after the one re-send of set-audio-output, or
-        // not? Only present when a retry was attempted.
+        // v3.14: the stall auto-recovery outcome across up to
+        // 10 retries — how many went out, how many brought the
+        // stream back, and whether the latest one did. Only
+        // present when a retry was attempted.
         val resumeNote = when {
-            !saoRetrySent -> ""
-            rtpResumedAfterRetry -> "; stream resumed after re-set-audio-output, then stopped again"
-            else -> "; TV did not resume after re-set-audio-output"
+            saoRetryCount == 0 -> ""
+            rtpResumedAfterRetry -> "; stream resumed after re-set-audio-output (retries: $saoRetryCount, resumed ${resumeCount}x), then stopped again"
+            else -> "; TV did not resume after re-set-audio-output (retries: $saoRetryCount)"
         }
         return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
             "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$rebuilds$err$werr; " +
@@ -1024,21 +1113,43 @@ class PrivateListeningSession(
         if (!gotAudio) return false
         val now = System.currentTimeMillis()
         val rtpSilentMs = now - lastRtpAt
-        // v3.13: stall auto-recovery — RTP has been silent for
-        // 10 s but the WebSocket is still open, so the TV may
-        // have timed the stream out rather than ended it: re-send
-        // set-audio-output ONCE and give the TV 15 s to resume.
-        // Only one retry per session; the failure text reports
-        // whether RTP resumed (see playbackStallFailure).
-        if (rtpSilentMs > RTP_STALL_RETRY_MS && !saoRetrySent && (ws?.isAlive() == true)) {
-            saoRetrySent = true
+        // v3.14: fast, repeated auto-recovery. The TV ends the
+        // stream after a while (v3.13: ~10 s, then ~5.6 s) but
+        // resumes on a fresh set-audio-output — and it sends
+        // continuously at 100 packets/s even in quiet scenes
+        // (silence frames), so 2 s of silence means the stream
+        // ended, not a pause in the show. Retry up to 10 times
+        // per session: at most one retry per 15 s window while
+        // the TV has not answered the last one, but as soon as
+        // a retry HAS brought RTP back and the stream dies
+        // again, a fresh 2 s silence earns a new retry at once
+        // (the TV already answered — no need to wait out the
+        // window). Only fail when the WebSocket closes, retries
+        // run out, or no RTP arrives for 30 s after the last
+        // retry. The failure text reports the retry/resume
+        // counts (see playbackStallFailure).
+        val answered = rtpResumedAfterRetry
+        if (rtpSilentMs > RTP_STALL_RETRY_MS && (ws?.isAlive() == true) &&
+            saoRetryCount < MAX_SAO_RETRIES &&
+            (answered || now - saoRetryAt > RESUME_WAIT_MS)
+        ) {
+            saoRetryCount++
             saoRetryAt = now
+            rtpResumedAfterRetry = false
             sendSetAudioOutputRaw()
             onStatus("Private listening — audio stopped; asking the TV to resume…")
             return false
         }
-        if (saoRetrySent && now - saoRetryAt <= RESUME_WAIT_MS) {
+        // Inside a resume window after an unanswered retry:
+        // give the TV time to resume before judging the stream
+        // dead.
+        if (saoRetryCount > 0 && !rtpResumedAfterRetry && now - saoRetryAt <= RESUME_WAIT_MS) {
             return false // still inside the 15 s resume window
+        }
+        // Retries exhausted: one last 30 s grace after the
+        // final retry before failing.
+        if (saoRetryCount >= MAX_SAO_RETRIES && now - saoRetryAt <= SILENCE_TIMEOUT_MS) {
+            return false
         }
         if (now - lastRtpAt > SILENCE_TIMEOUT_MS) {
             fail(playbackStallFailure("audio stopped arriving from the TV"))
@@ -1149,17 +1260,22 @@ class PrivateListeningSession(
         return "; RTP hdr: $firstRtpHeaderHex (headerLen $firstHeaderLen)"
     }
 
-    // v3.12: RTP loss + loop rate. expected = highest extended
-    // sequence - first + 1; lost = expected - received. If the
-    // TV really stops, the highest sequence stays near the
+    // v3.14: RTP loss + loop rate, summed over streams. The
+    // sequence restarts at 0 on every new stream, so one global
+    // range is meaningless across restarts — "seq 0..991,
+    // received 1553" compared 1553 packets against a 992 span.
+    // Completed streams contribute their span and received
+    // count; the current stream contributes its own. If the TV
+    // really stops, the highest sequence stays near the
     // received count; if the loop is too slow, the highest runs
     // far ahead — the socket buffer overflowed and the OS
     // dropped the rest before the app ever read them.
     private fun rtpLossText(): String {
-        val first = firstSeq ?: return "no RTP seq seen"
-        val expected = seqHighestExtended - first + 1
+        val first = streamFirstSeq ?: return "no RTP seq seen"
+        val expected = completedExpected + (streamHighestExtended - first + 1)
         if (expected <= 0) return "no RTP seq seen"
-        val lost = (expected - rtpPackets).coerceAtLeast(0)
+        val received = completedReceived + streamPackets
+        val lost = (expected - received).coerceAtLeast(0)
         val pct = lost * 100 / expected
         val spanMs = (lastRtpAt - firstRtpAtMs).coerceAtLeast(1L)
         val rate = rtpPackets * 1000 / spanMs
@@ -1170,7 +1286,67 @@ class PrivateListeningSession(
         // 20% in v3.12's test; the counts say whether the new
         // write path roughened it).
         val drops = ", dropped: $framesDroppedPending frames pending, $pcmBytesDropped PCM bytes"
-        return "RTP seq $first..$seqHighestExtended, received $rtpPackets, lost ~$lost ($pct%), $rate pkts/s$buf$drops"
+        // v3.14: decoded-vs-written accounting — the v3.13 test
+        // showed 1552 frames decoded but only 1067520 bytes
+        // written (556 frames' worth) with 0 dropped, and the
+        // counter is never reset, so the gap is real but was
+        // invisible. These two totals make the next test
+        // decisive: equal totals mean every decoded byte reached
+        // the track; a gap with 0 drops means decoded bytes are
+        // being lost somewhere the drop counters do not see.
+        val accounting = ", PCM decoded ${pcmBytesDecoded} bytes, written ${pcmBytesWritten} bytes"
+        return "streams: $streamCount, received $received, lost ~$lost ($pct%), $rate pkts/s$buf$drops$accounting; ${streamBreakdown()}"
+    }
+
+    // v3.14: one line per stream for the failure status —
+    // finished streams from the archive, the current stream
+    // live. The per-stream decoded/written split is what makes
+    // the v3.13 accounting gap diagnosable: it shows exactly
+    // which stream lost bytes.
+    private fun streamBreakdown(): String {
+        val cur = "stream $streamCount (seq ${streamFirstSeq}..$streamHighestExtended): $streamPackets pkts, " +
+            "${outputBuffers - streamStartOutputBuffers} frames, " +
+            "${pcmBytesDecoded - streamStartPcmDecoded} PCM bytes decoded, " +
+            "${pcmBytesWritten - streamStartPcmWritten} bytes written"
+        return if (streamSummaries.isEmpty()) cur else (streamSummaries + cur).joinToString("; ")
+    }
+
+    // v3.14: start tracking a new RTP stream — the first
+    // packet of the session, or a restart after the TV ended
+    // the previous stream. Snapshots the decoded/written
+    // counters so the new stream's split is measured on its
+    // own, and resets the presentation-timestamp anchor: the
+    // new stream's timestamps are its own (a stale anchor from
+    // stream 1 would make stream 2's timestamps wrap to ~2^32
+    // and confuse the decoder).
+    private fun startNewStream(seq: Int) {
+        streamCount++
+        streamFirstSeq = seq
+        streamLastSeqRaw = seq
+        streamHighestExtended = seq.toLong()
+        streamPackets = 0
+        streamStartOutputBuffers = outputBuffers
+        streamStartPcmDecoded = pcmBytesDecoded
+        streamStartPcmWritten = pcmBytesWritten
+        firstRtpTs = null
+    }
+
+    // v3.14: archive the finished stream's span and counts so
+    // the loss figure stays honest across restarts. Called when
+    // the first packet of the next stream arrives — by then the
+    // old stream's output has been fully drained (the socket
+    // timeout branch drains on every silence), so its counts
+    // are final.
+    private fun archiveStream() {
+        val first = streamFirstSeq ?: return
+        completedExpected += streamHighestExtended - first + 1
+        completedReceived += streamPackets
+        streamSummaries.add(
+            "stream $streamCount (seq $first..$streamHighestExtended): $streamPackets pkts, " +
+            "${outputBuffers - streamStartOutputBuffers} frames, " +
+            "${pcmBytesDecoded - streamStartPcmDecoded} PCM bytes decoded, " +
+            "${pcmBytesWritten - streamStartPcmWritten} bytes written"
+        )
     }
 
     // v3.8: inspect one RTP payload (the first one, plus length
@@ -1452,23 +1628,66 @@ class PrivateListeningSession(
         }
     }
 
-    // RTCP Receiver Report (RFC 3550), exactly RPListening's
-    // verified-working hardcoded bytes: V=2, RC=1, PT=201,
-    // length 7, then 28 zero bytes (32 bytes total). v3.10: the
-    // earlier version filled in the TV's SSRC and the highest
-    // sequence number here, and the TV stopped sending RTP after
-    // ~3.6 s — RPListening sends all zeros and works, so match
-    // its packet byte-for-byte instead of the RFC's fuller form.
+    // RTCP Receiver Report (RFC 3550), 32 bytes: V=2, RC=1,
+    // PT=201, length 7, sender SSRC 0, then one report block:
+    // source SSRC (the TV's, from the RTP header), fraction
+    // lost, cumulative packets lost (24-bit), extended highest
+    // sequence number received, jitter, last-SR timestamp,
+    // delay since last SR.
+    // v3.14: this now reports the TRUTH instead of RPListening's
+    // fixed all-zero bytes (81 C9 00 07 + 28 zeros). The v3.10
+    // note that blamed the fuller RR for the ~3.6 s stop was
+    // wrong — that stop was the slow loop (fixed in v3.12), not
+    // the RR. OS 16 may read an all-zero RR as "this client
+    // receives nothing" and end the stream after a grace
+    // period, which matches every test (the TV ends the stream
+    // after 5-16 s despite the keep-alive flowing). Same
+    // 32-byte layout, same header, same destination (TV:5150
+    // only), same 5 s interval, same call sites.
     private fun buildReceiverReport(): ByteArray {
         val pkt = ByteArray(32)
         pkt[0] = 0x81.toByte()
         pkt[1] = 201.toByte()
         pkt[2] = 0
         pkt[3] = 7 // length: 32 bytes = 8 words - 1
-        // Bytes 4..31 are all zero (sender SSRC 0, report block
-        // SSRC 0, loss/jitter/SR fields 0) — exactly as
-        // RPListening sends it.
+        putInt(pkt, 4, 0) // sender SSRC 0
+        putInt(pkt, 8, tvSsrc) // source SSRC (the TV's)
+        // Loss for the current stream, from the per-stream
+        // tracking (v3.14): expected = span of the sequence
+        // range seen, lost = expected - received (never < 0).
+        // We lose ~nothing, so these are 0 in practice — but
+        // they are the truth now, not a hardcoded zero.
+        val (fractionLost, cumulativeLost) = currentStreamLoss()
+        pkt[12] = fractionLost.toByte()
+        val lost24 = cumulativeLost and 0xFFFFFF
+        pkt[13] = ((lost24 shr 16) and 0xFF).toByte()
+        pkt[14] = ((lost24 shr 8) and 0xFF).toByte()
+        pkt[15] = (lost24 and 0xFF).toByte()
+        // Extended highest sequence number received (RFC 3550:
+        // cycle count in the high 16 bits, sequence in the low
+        // 16). streamHighestExtended already counts up from the
+        // stream's first sequence with 16-bit wrap handling, so
+        // its low 32 bits are exactly this value.
+        putInt(pkt, 16, streamHighestExtended.toInt())
+        // Jitter, last-SR timestamp and delay since last SR: 0,
+        // as RPListening sends (we compute no jitter and the TV
+        // sends no Sender Reports).
+        putInt(pkt, 20, 0)
+        putInt(pkt, 24, 0)
+        putInt(pkt, 28, 0)
         return pkt
+    }
+
+    // Current stream's loss as (fraction lost 0..255,
+    // cumulative packets lost). Fraction lost is the share of
+    // expected packets missing so far in this stream.
+    private fun currentStreamLoss(): Pair<Int, Int> {
+        val first = streamFirstSeq ?: return 0 to 0
+        val expected = streamHighestExtended - first + 1
+        if (expected <= 0) return 0 to 0
+        val lost = (expected - streamPackets).coerceAtLeast(0)
+        val fraction = ((lost * 256) / expected).coerceIn(0, 255).toInt()
+        return fraction to lost.toInt()
     }
 
     // Receiver Report to the TV's RTCP port only. v3.13: this is
@@ -1733,15 +1952,22 @@ class PrivateListeningSession(
                 val pad = buf[len - 1].toInt() and 0xFF
                 if (pad in 1 until len) len -= pad
             }
+            // v3.14: capture the gap since the previous packet
+            // before updating lastRtpAt — a new stream is a big
+            // backward sequence jump after a silence gap (see
+            // the sequence block below).
+            val prevRtpAtMs = lastRtpAt
             lastRtpAt = System.currentTimeMillis()
             rtpPackets++
             // v3.13: the stall auto-recovery resumed the stream
-            // if this packet arrived after the one re-send of
+            // if this packet arrived after a re-send of
             // set-audio-output — say so on the status, so the
             // "asking the TV to resume…" message does not stay
             // up while audio is playing again.
-            if (saoRetrySent && !rtpResumedAfterRetry) {
+            // v3.14: count each resume (up to 10 retries now).
+            if (saoRetryCount > 0 && !rtpResumedAfterRetry) {
                 rtpResumedAfterRetry = true
+                resumeCount++
                 onStatus(playingStatusText())
             }
             val csrcCount = b0 and 0x0F
@@ -1768,19 +1994,38 @@ class PrivateListeningSession(
             // loss diagnostic. delta 1..32767 advances the
             // high-water mark; 0 is a duplicate; > 32767 is a
             // late/out-of-order packet and does not advance it.
+            // v3.14: per-stream sequence tracking (see
+            // startNewStream/archiveStream). A new stream is a
+            // big backward sequence jump after a silence gap:
+            // the TV only restarts the sequence (back to ~0)
+            // when it starts a new stream, while a mid-stream
+            // backward jump would be a packet delayed > 327 s,
+            // which cannot happen at 100 packets/s. A plain
+            // forward delta advances the high-water mark; 0 is
+            // a duplicate; a backward jump without a gap is a
+            // late/out-of-order packet and does not advance it.
             val seq = lastSeq
-            if (firstSeq == null) {
-                firstSeq = seq
-                lastSeqRaw = seq
-                seqHighestExtended = seq.toLong()
+            if (streamFirstSeq == null) {
+                startNewStream(seq)
                 firstRtpAtMs = lastRtpAt
             } else {
-                val delta = (seq - lastSeqRaw) and 0xFFFF
-                if (delta in 1..32767) {
-                    seqHighestExtended += delta
-                    lastSeqRaw = seq
+                val delta = (seq - streamLastSeqRaw) and 0xFFFF
+                val gapMs = lastRtpAt - prevRtpAtMs
+                if (delta > 32767 && gapMs > 500) {
+                    archiveStream()
+                    startNewStream(seq)
+                } else if (delta in 1..32767) {
+                    streamHighestExtended += delta
+                    streamLastSeqRaw = seq
                 }
             }
+            // Counted here, after the stream bookkeeping above:
+            // startNewStream resets the count to 0 (and
+            // archiveStream reads the old stream's count), so
+            // incrementing earlier would lose the first packet
+            // of each stream / charge the new packet to the old
+            // stream.
+            streamPackets++
             val ts = ((buf[4].toInt() and 0xFF).toLong() shl 24) or
                 ((buf[5].toInt() and 0xFF).toLong() shl 16) or
                 ((buf[6].toInt() and 0xFF).toLong() shl 8) or
@@ -2093,6 +2338,13 @@ class PrivateListeningSession(
                         // guaranteed to fire first.
                         if (outputBuffers == 0L) syncTrackToDecoder(c)
                         outputBuffers++
+                        // v3.14: count the decoded PCM bytes
+                        // separately from the bytes that reach
+                        // the track (see pcmBytesDecoded) — the
+                        // v3.13 gap (1552 frames decoded, 556
+                        // frames' worth written, 0 dropped) is
+                        // only diagnosable if both totals exist.
+                        pcmBytesDecoded += info.size.toLong()
                         val raw = ByteArray(info.size)
                         // v3.9: honour BufferInfo.offset — the
                         // valid PCM starts at offset, not at
