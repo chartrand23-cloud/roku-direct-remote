@@ -166,14 +166,20 @@
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
-                    android:text="⌂  Home" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="14sp" />
+                    android:drawableTop="@drawable/ic_home"
+                    android:drawablePadding="2dp"
+                    android:drawableTint="@color/text_primary"
+                    android:text="Home" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="12sp" />
                 <Button android:id="@+id/backButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
-                    android:text="←  Back" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="14sp" />
+                    android:drawableTop="@drawable/ic_back"
+                    android:drawablePadding="2dp"
+                    android:drawableTint="@color/text_primary"
+                    android:text="Back" android:textAllCaps="false"
+                    android:textColor="@color/text_primary" android:textSize="12sp" />
             </LinearLayout>
 
             <!-- D-pad: proper cross — Up and Down are the same width as
@@ -303,7 +309,7 @@
                     android:drawableTint="@color/accent_teal" />
                 <Button android:id="@+id/volUpButton" android:layout_width="0dp"
                     android:layout_height="48dp" android:layout_weight="1"
-                    android:background="@drawable/btn_primary"
+                    android:background="@drawable/btn_dark"
                     android:contentDescription="Volume up"
                     android:drawableTop="@drawable/ic_volume_up"
                     android:drawableTint="@color/accent_teal" />
@@ -533,7 +539,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v3.5"
+                    android:text="Roku Direct Remote  •  v3.6"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
