@@ -145,33 +145,44 @@ import kotlin.random.Random
 //      challenge). The RTCP Receiver Report now uses SSRC 0,
 //      like RPListening's verified-working packets.
 //
-//  10. v3.10: v3.9's test proved the plumbing is exact — 363
-//      frames decoded, 696960 bytes written (363 x 1920, exactly
-//      one 10 ms stereo 48 kHz frame each), decoder output and
-//      track both 48000 Hz/2ch — yet the user hears only static,
-//      and the TV stopped sending RTP after 364 packets (~3.6 s).
-//      So the static is in the PCM CONTENT, not the plumbing:
-//      the fault is upstream, in what is fed to the decoder.
-//      Audit findings: (a) the RTP payload slice is correct for
-//      standard headers (12 + 4*CSRC + extension words), and
-//      code-0 single-frame packets — the only kind this TV
-//      sends — pass through splitOpusFrames byte-identical;
-//      (b) the Receiver Report did NOT match RPListening's
-//      verified-working hardcoded bytes (ours filled in the TV's
-//      SSRC and the highest sequence number; RPListening sends
-//      all zeros after the 4-byte header) and was also sent to
-//      the TV's RTP source port as well as 5150 — v3.10 sends
-//      RPListening's exact 32 bytes to 5150 only; (c) the RR
-//      was only sent from the packet path, so the keep-alive
-//      died the moment RTP paused — v3.10 sends it on a 5 s
-//      timer even with no RTP; (d) the stall message claimed
-//      "RTP still arriving" when RTP had in fact stopped —
-//      v3.10 says which it is, with the last packet number and
-//      how long ago it arrived; (e) new PCM sanity diagnostic
-//      (peak level, exact-zero fraction) and first-packet RTP
-//      header bytes in the failure status, so the next test says
-//      whether the decoder outputs noise, silence or real audio,
-//      and whether the slice starts at the right byte.
+//  11. v3.11: v3.10's test proved the PCM is structured audio,
+//      not white noise — peak 20392/32767 (62% of full scale)
+//      with 7% exact-zero samples (pure noise would have ~0%
+//      exact zeros) — yet the user still hears static, and the
+//      TV still stops RTP after ~3.7 s (367 packets). Two things
+//      were never checked, so v3.11 checks them both. (a) The
+//      decoder's PCM ENCODING: syncTrackToDecoder only ever read
+//      rate + channels from the output format, never
+//      KEY_PCM_ENCODING. If this Samsung decoder outputs
+//      PCM_FLOAT, the float bytes played as int16 sound exactly
+//      like harsh static — and the stats cannot rule it out,
+//      because silent float samples are exactly 0.0f (a show
+//      with ~7% silence gives ~7% zero int16 pairs). v3.11 reads
+//      the encoding, converts float (and 8-bit) output to int16
+//      before the track, and reports the encoding in the status.
+//      A new "mean step" PCM diagnostic (mean |sample[i+1] -
+//      sample[i]| as % of peak) tells smooth audio (<15%) from
+//      noise / byte-swapped audio (>30%) from the status alone.
+//      Byte order was verified little-endian end to end, and
+//      drainOutput already copies exactly info.size fresh bytes
+//      per buffer — no stale-byte read — but partial AudioTrack
+//      writes were silently dropped, so v3.11 loops until all
+//      bytes are written (or an error is recorded). (b) The TV
+//      still stops after ~3.7 s despite the v3.10 exact-RR fix —
+//      but note the status DOES show "XDLY 500 ms", and xdlyUs
+//      is only set when the TV's XDLY packet arrives on UDP
+//      6971: the TV answers our RTCP (it just never sends NCLI).
+//      So the RTCP path is not dead; v3.11 adds proof to the
+//      status instead of guessing — counts of every RTCP packet
+//      actually sent (NCLI/VDLY/CVER/RR + last-RR age + send
+//      errors), a second VDLY/CVER/RR burst ~1 s after the
+//      first, and the Receiver Report back to BOTH TV port 5150
+//      and the TV's RTP source port (the v3.9 behaviour — the
+//      v3.10 removal to 5150-only did not change the outcome).
+//      First RTP packet of the v3.10 test (80 61 00 00 00 00
+//      00 10 00 00 00 00, headerLen 12: V2, PT 97, seq 0, ts 16,
+//      SSRC 0) is parsed correctly by the code — those are the
+//      TV's stream-start values, not an error.
 //
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
@@ -504,9 +515,9 @@ class PrivateListeningSession(
     private var lastRrAt = 0L
     private var lastSeq = 0
     private var tvSsrc = 0
-    // v3.10: lastRtpSender is gone — Receiver Reports go to the
-    // TV's RTCP port (5150) only, never back to the RTP source
-    // port (see sendReceiverReport).
+    // v3.11: lastRtpAddr/lastRtpPort track where the RTP comes
+    // from — Receiver Reports go to the TV's RTCP port (5150)
+    // AND back to the RTP source port (see sendReceiverReport).
 
     // v3.6 diagnostics + NCLI-first handshake state.
     private var udpRtcp: DatagramSocket? = null
@@ -577,6 +588,34 @@ class PrivateListeningSession(
     @Volatile private var pcmZeroSamples = 0L
     @Volatile private var firstRtpHeaderHex = ""
     @Volatile private var firstHeaderLen = 0
+
+    // v3.11: decoder PCM encoding (KEY_PCM_ENCODING from the
+    // output format — 0 = unknown/absent), track rebuilds, PCM
+    // step diagnostic (mean |sample[i+1]-sample[i]| as % of
+    // peak: smooth audio is small, noise / byte-swapped audio
+    // is huge), and RTCP send proof (counts + last-RR age +
+    // send errors). The encoding matters because float PCM
+    // played as int16 sounds exactly like harsh static, and
+    // the v3.10 stats (peak 62%, 7% zeros) cannot rule it out:
+    // silent float samples are exactly 0.0f.
+    @Volatile private var decoderOutputEncoding = 0
+    @Volatile private var trackRebuilds = 0
+    @Volatile private var pcmStepSum = 0L
+    @Volatile private var pcmStepCount = 0L
+    @Volatile private var pcmMaxStep = 0
+    private var pcmPrevSample = 0
+    private var pcmPrevValid = false
+    @Volatile private var ncliSentCount = 0
+    @Volatile private var vdlySentCount = 0
+    @Volatile private var cverSentCount = 0
+    @Volatile private var rrSentCount = 0
+    @Volatile private var lastRrSentAt = 0L
+    @Volatile private var rtcpSendErrors = 0
+    @Volatile private var lastRtcpSendError = ""
+    private var handshakeSentAt = 0L
+    private var handshakeResent = false
+    private var lastRtpAddr: InetAddress? = null
+    private var lastRtpPort = 0
 
     fun start() {
         if (running) return
@@ -740,12 +779,36 @@ class PrivateListeningSession(
             if (handshakeSent) return
             handshakeSent = true
         }
+        handshakeSentAt = System.currentTimeMillis()
         val delay = xdlyUs ?: 500000
         lastVdlySent = delay
         sendRtcpApp("VDLY", delay)
         sendRtcpApp("CVER", 808464434)
         sendReceiverReportTo5150()
         lastRrAt = System.currentTimeMillis()
+    }
+
+    // v3.11: send the VDLY/CVER/RR burst a second time ~1 s
+    // after the first, in case the first burst was lost on the
+    // way to the TV. The TV has never answered with NCLI and
+    // stops RTP after ~3.7 s, so a lost first burst is worth
+    // ruling out before assuming the TV ignores us.
+    private fun resendHandshake() {
+        val delay = xdlyUs ?: 500000
+        lastVdlySent = delay
+        sendRtcpApp("VDLY", delay)
+        sendRtcpApp("CVER", 808464434)
+        sendReceiverReport()
+        lastRrAt = System.currentTimeMillis()
+    }
+
+    private fun checkHandshakeResend() {
+        if (handshakeSent && !handshakeResent && handshakeSentAt > 0 &&
+            System.currentTimeMillis() - handshakeSentAt > 1000
+        ) {
+            handshakeResent = true
+            resendHandshake()
+        }
     }
 
     // ~3 s after our NCLI, if the TV never answered with XDLY and
@@ -782,9 +845,9 @@ class PrivateListeningSession(
                 val werr = if (lastWriteError.isNotEmpty()) " ($lastWriteError)" else ""
                 "$rtpPackets packets arrived, $outputBuffers frames decoded, 0 bytes written to earphones$werr"
             }
-            else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written; ${pcmStatsText()}${rtpHeaderText()}"
+            else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written; decoder ${decoderFormatText()}; ${pcmStatsText()}${rtpHeaderText()}"
         }
-        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}). " +
+        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}; ${rtcpStatsText()}). " +
             "Try playing a show first, then tap the headphones button."
     }
 
@@ -812,17 +875,22 @@ class PrivateListeningSession(
         val err = if (lastDecoderError.isNotEmpty()) ", last decoder error: $lastDecoderError" else ""
         val werr = if (lastWriteError.isNotEmpty()) ", last write error: $lastWriteError" else ""
         val wsNote = if (lastWsNotify.isNotEmpty()) ", TV said: $lastWsNotify" else ""
-        val outFmt = if (decoderOutputRate > 0) "${decoderOutputRate} Hz/${decoderOutputChannels}ch" else "unknown"
+        val outFmt = decoderFormatText()
         val trkFmt = if (trackRate > 0) "${trackRate} Hz/${trackChannels}ch" else "unknown"
+        // v3.11: how many times the AudioTrack was rebuilt
+        // mid-stream — a track released and recreated while
+        // writes are in flight would garble the audio, so the
+        // count belongs in the status.
+        val rebuilds = if (trackRebuilds > 0) ", track rebuilt ${trackRebuilds}x" else ""
         // v3.10: last-RTP age, PCM sanity and the first packet's
         // RTP header — they say whether the TV stopped sending,
         // whether the decoder outputs noise, and whether the
         // payload slice starts at the right byte.
         val rtpAgo = (System.currentTimeMillis() - lastRtpAt) / 1000
         return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
-            "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$err$werr; " +
+            "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$rebuilds$err$werr; " +
             "${pcmStatsText()}; last RTP ${rtpAgo}s ago${rtpHeaderText()}; " +
-            "TV NCLI: $ncli$xdly$wsNote). Tap the headphones button to try again."
+            "TV NCLI: $ncli$xdly$wsNote; ${rtcpStatsText()}). Tap the headphones button to try again."
     }
 
     // v3.9: once audio was playing, a stream that goes quiet must
@@ -875,10 +943,62 @@ class PrivateListeningSession(
     // are exactly zero. Clean speech/music has a high peak and
     // few exact zeros; pure noise has a high peak and almost no
     // zeros; silence has a peak near 0.
+    // v3.11: also the mean sample-to-sample step as % of peak.
+    // Smooth real audio changes slowly (mean step a few % of
+    // peak); noise — or byte-swapped audio, where the low byte
+    // becomes the high byte — jumps wildly from sample to
+    // sample (mean step tens of % of peak). This is the
+    // discriminator the peak/zero stats cannot give: the v3.10
+    // test (peak 62%, 7% zeros) fits both real audio and
+    // byte-swapped audio, because zeros stay zero under a
+    // byte swap.
     private fun pcmStatsText(): String {
         if (pcmSamples == 0L) return "no PCM samples"
         val zeroPct = pcmZeroSamples * 100 / pcmSamples
-        return "PCM peak $pcmPeak/32767, zero samples $zeroPct%"
+        val stepPart = if (pcmStepCount > 0 && pcmPeak > 0) {
+            val meanStepPct = (pcmStepSum / pcmStepCount) * 100 / pcmPeak
+            ", mean step $meanStepPct% of peak"
+        } else ""
+        return "PCM peak $pcmPeak/32767, zero samples $zeroPct%$stepPart"
+    }
+
+    // v3.11: the decoder's PCM encoding, as reported in its
+    // output format (KEY_PCM_ENCODING). 0 = the decoder did
+    // not report one (treated as 16-bit). If the decoder
+    // outputs float and the track is PCM_16BIT, the float bytes
+    // played as int16 sound exactly like harsh static.
+    private fun pcmEncodingName(enc: Int): String = when (enc) {
+        AudioFormat.ENCODING_PCM_16BIT -> "PCM16"
+        AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT"
+        AudioFormat.ENCODING_PCM_8BIT -> "PCM8"
+        else -> "PCM?"
+    }
+
+    private fun decoderFormatText(): String {
+        return if (decoderOutputRate > 0) {
+            "${decoderOutputRate} Hz/${decoderOutputChannels}ch/${pcmEncodingName(decoderOutputEncoding)}"
+        } else {
+            "unknown"
+        }
+    }
+
+    // v3.11: proof of what RTCP actually left the phone — counts
+    // of every packet type sent, how long ago the last Receiver
+    // Report went out, and any send errors (previously swallowed
+    // silently, so a broken send path looked identical to a TV
+    // that ignores us).
+    private fun rtcpStatsText(): String {
+        val rrAgo = if (lastRrSentAt > 0) {
+            "${(System.currentTimeMillis() - lastRrSentAt) / 1000}s ago"
+        } else {
+            "never"
+        }
+        val err = if (rtcpSendErrors > 0) {
+            ", RTCP send errors: $rtcpSendErrors (last: $lastRtcpSendError)"
+        } else {
+            ""
+        }
+        return "RTCP sent: NCLI $ncliSentCount, VDLY $vdlySentCount, CVER $cverSentCount, RR $rrSentCount (last $rrAgo)$err"
     }
 
     // v3.10: first packet's RTP header bytes + computed header
@@ -1102,8 +1222,16 @@ class PrivateListeningSession(
     // length 3 words, SSRC 0, 4-char name, 4-byte big-endian data.
     // Sent to the TV's RTCP port (5150) ONLY, from the UDP socket
     // bound to port 6970.
+    // v3.11: every send is counted and every failure recorded —
+    // a broken send path used to look identical to a TV that
+    // ignores us, because the exceptions were swallowed.
     private fun sendRtcpApp(name: String, data: Int) {
-        val s = udp ?: return
+        val s = udp
+        if (s == null) {
+            rtcpSendErrors++
+            lastRtcpSendError = "RTCP $name: no UDP socket"
+            return
+        }
         val pkt = ByteArray(16)
         pkt[0] = 0x80.toByte()
         pkt[1] = 204.toByte()
@@ -1115,11 +1243,20 @@ class PrivateListeningSession(
         val tvAddr = try {
             InetAddress.getByName(tvIp)
         } catch (e: Exception) {
+            rtcpSendErrors++
+            lastRtcpSendError = "RTCP $name: bad TV address"
             return
         }
         try {
             s.send(DatagramPacket(pkt, pkt.size, tvAddr, RTCP_PORT))
+            when (name) {
+                "NCLI" -> ncliSentCount++
+                "VDLY" -> vdlySentCount++
+                "CVER" -> cverSentCount++
+            }
         } catch (e: Exception) {
+            rtcpSendErrors++
+            lastRtcpSendError = "RTCP $name send failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
@@ -1144,22 +1281,53 @@ class PrivateListeningSession(
 
     // Receiver Report to the TV's RTCP port only (used for the
     // first-RTP handshake in receiveLoop).
+    // v3.11: the send is counted (and failures recorded) — see
+    // rtcpStatsText. A null socket or a send exception used to
+    // vanish silently.
     private fun sendReceiverReportTo5150() {
-        val s = udp ?: return
+        val s = udp
+        if (s == null) {
+            rtcpSendErrors++
+            lastRtcpSendError = "RR: no UDP socket"
+            return
+        }
         val pkt = buildReceiverReport()
         try {
             s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(tvIp), RTCP_PORT))
+            rrSentCount++
+            lastRrSentAt = System.currentTimeMillis()
         } catch (e: Exception) {
+            rtcpSendErrors++
+            lastRtcpSendError = "RR send failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
-    // Receiver Report to the TV's RTCP port (5150) only.
-    // v3.10: the earlier version also sent a copy to the
-    // address:port the RTP came from — that is the TV's RTP
-    // source port, not an RTCP listener. RPListening sends to
-    // 5150 only, and the TV demonstrably listens there.
+    // Receiver Report to the TV's RTCP port (5150) AND to the
+    // address:port the RTP is arriving from.
+    // v3.11: the v3.9 behaviour, restored. v3.10 removed the
+    // RTP-source-port copy on the reasoning that it is not an
+    // RTCP listener — but the TV still stopped RTP after ~3.7 s
+    // with 5150-only, so the extra destination costs nothing
+    // and covers a TV whose RTCP listener is on the RTP port
+    // instead of (or as well as) 5150. RPListening sends to
+    // 5150 only and works on its TVs; this TV has never
+    // answered with NCLI, so both destinations stay on.
     private fun sendReceiverReport() {
         sendReceiverReportTo5150()
+        val addr = lastRtpAddr
+        val port = lastRtpPort
+        if (addr != null && port > 0) {
+            val s = udp ?: return
+            val pkt = buildReceiverReport()
+            try {
+                s.send(DatagramPacket(pkt, pkt.size, addr, port))
+                rrSentCount++
+                lastRrSentAt = System.currentTimeMillis()
+            } catch (e: Exception) {
+                rtcpSendErrors++
+                lastRtcpSendError = "RR send failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
     }
 
     // --- RTP receive + Opus decode + playback -------------------------------
@@ -1236,6 +1404,12 @@ class PrivateListeningSession(
         val rate = if (sampleRate > 0) sampleRate else SAMPLE_RATE
         val ch = if (channels == 1) 1 else 2
         if (track != null && ch == currentChannels && rate == currentRate) return
+        // v3.11: count real rebuilds (an existing track released
+        // and a new one created mid-stream). The first creation
+        // does not count; a rebuild while writes are in flight
+        // would garble the audio, so the count is in the status.
+        val rebuilding = track != null
+        if (rebuilding) trackRebuilds++
         try {
             track?.stop()
         } catch (e: Exception) {
@@ -1283,6 +1457,12 @@ class PrivateListeningSession(
     // AudioTrack match it (rate + channels). Called on the first
     // output buffer and on every INFO_OUTPUT_FORMAT_CHANGED, so
     // the track is never left playing the wrong format.
+    // v3.11: also read KEY_PCM_ENCODING. The track is PCM_16BIT,
+    // so if the decoder outputs PCM_FLOAT the float bytes would
+    // be played as int16 — harsh static — and the v3.10 stats
+    // (peak 62%, 7% zeros) cannot rule that out, because silent
+    // float samples are exactly 0.0f. drainOutput converts
+    // float (and 8-bit) output to int16 before the track.
     private fun syncTrackToDecoder(c: MediaCodec) {
         try {
             val fmt = c.outputFormat
@@ -1298,6 +1478,11 @@ class PrivateListeningSession(
             }
             decoderOutputChannels = ch
             decoderOutputRate = rate
+            decoderOutputEncoding = if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                0 // not reported — treated as 16-bit
+            }
             ensureTrack(rate, ch)
         } catch (e: Exception) {
             lastDecoderError = e.message ?: e.javaClass.simpleName
@@ -1321,6 +1506,9 @@ class PrivateListeningSession(
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
                 checkHandshakeDue()
+                // v3.11: re-send the VDLY/CVER/RR burst ~1 s after
+                // the first, in case the first burst was lost.
+                checkHandshakeResend()
                 // v3.10: Receiver Reports are the keep-alive —
                 // send them on a timer even when no RTP arrives.
                 // Before, the RR only went out from the packet
@@ -1374,6 +1562,11 @@ class PrivateListeningSession(
             }
             lastRtpAt = System.currentTimeMillis()
             rtpPackets++
+            // v3.11: remember where the RTP comes from — the
+            // Receiver Report goes there as well as to TV port
+            // 5150 (see sendReceiverReport).
+            lastRtpAddr = packet.address
+            lastRtpPort = packet.port
             val csrcCount = b0 and 0x0F
             var headerLen = 12 + 4 * csrcCount
             if ((b0 and 0x10) != 0 && len >= headerLen + 4) {
@@ -1438,6 +1631,9 @@ class PrivateListeningSession(
                 advanceDecoderConfig()
             }
             checkHandshakeDue()
+            // v3.11: second VDLY/CVER/RR burst ~1 s after the
+            // first (no-op once it has gone out).
+            checkHandshakeResend()
             // v3.9: RTP can keep flowing while the decode/playback
             // path has wedged — check the stall here too, since
             // the socket-timeout branch never runs then.
@@ -1664,7 +1860,7 @@ class PrivateListeningSession(
                         // guaranteed to fire first.
                         if (outputBuffers == 0L) syncTrackToDecoder(c)
                         outputBuffers++
-                        val bytes = ByteArray(info.size)
+                        val raw = ByteArray(info.size)
                         // v3.9: honour BufferInfo.offset — the
                         // valid PCM starts at offset, not at
                         // position 0. Reading from 0 of a buffer
@@ -1673,12 +1869,57 @@ class PrivateListeningSession(
                         // (No-op when offset is 0, as usual.)
                         outBuf.position(info.offset)
                         outBuf.limit(info.offset + info.size)
-                        outBuf.get(bytes)
+                        outBuf.get(raw)
+                        // v3.11: the AudioTrack is PCM_16BIT, so
+                        // the decoder's output must be int16.
+                        // If this decoder outputs PCM_FLOAT (or
+                        // PCM_8BIT), convert it here — float
+                        // bytes played as int16 sound exactly
+                        // like harsh static, and the v3.10 stats
+                        // could not rule that out. The encoding
+                        // is read from the output format in
+                        // syncTrackToDecoder and reported in the
+                        // status. Byte order is little-endian
+                        // throughout (verified): the decoder
+                        // outputs native order, the stats read
+                        // little-endian, the track is PCM_16BIT
+                        // little-endian — no byte swap anywhere.
+                        val bytes: ByteArray = when (decoderOutputEncoding) {
+                            AudioFormat.ENCODING_PCM_FLOAT -> {
+                                val n = raw.size / 4
+                                val out = ByteArray(n * 2)
+                                val fb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
+                                var j = 0
+                                while (j < n) {
+                                    val f = fb.getFloat(j * 4).coerceIn(-1f, 1f)
+                                    val v = (f * 32767f).toInt()
+                                    out[j * 2] = (v and 0xFF).toByte()
+                                    out[j * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+                                    j++
+                                }
+                                out
+                            }
+                            AudioFormat.ENCODING_PCM_8BIT -> {
+                                val out = ByteArray(raw.size * 2)
+                                var j = 0
+                                while (j < raw.size) {
+                                    val v = ((raw[j].toInt() and 0xFF) - 128) shl 8
+                                    out[j * 2] = (v and 0xFF).toByte()
+                                    out[j * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+                                    j++
+                                }
+                                out
+                            }
+                            else -> raw
+                        }
                         // v3.10: PCM sanity — peak level and
                         // exact-zero fraction over the whole
                         // session. Clean speech/music: high peak,
                         // few exact zeros. Pure noise: high peak,
                         // almost no zeros. Silence: peak ~0.
+                        // v3.11: also the mean sample-to-sample
+                        // step (see pcmStatsText) — smooth audio
+                        // changes slowly, noise jumps wildly.
                         // Reported in the failure status, so the
                         // next test says whether the decoder
                         // outputs noise, silence or real audio.
@@ -1689,17 +1930,40 @@ class PrivateListeningSession(
                             if (mag > pcmPeak) pcmPeak = mag
                             pcmSamples++
                             if (s == 0) pcmZeroSamples++
+                            if (pcmPrevValid) {
+                                val step = kotlin.math.abs(s - pcmPrevSample)
+                                pcmStepSum += step
+                                pcmStepCount++
+                                if (step > pcmMaxStep) pcmMaxStep = step
+                            }
+                            pcmPrevSample = s
+                            pcmPrevValid = true
                             i += 2
                         }
-                        val written = track?.write(bytes, 0, bytes.size) ?: -1
-                        if (written > 0) {
-                            pcmBytesWritten += written
-                            bytesWritten += written
-                            lastPcmAt = System.currentTimeMillis()
-                        } else {
-                            writeErrors++
-                            lastWriteError = "AudioTrack.write returned $written"
+                        // v3.11: write ALL of the frame's bytes —
+                        // a short write used to drop the rest of
+                        // the frame silently. Loop until done, or
+                        // until the track reports an error.
+                        var off = 0
+                        var totalWritten = 0
+                        while (off < bytes.size) {
+                            val w = track?.write(bytes, off, bytes.size - off) ?: -1
+                            if (w <= 0) {
+                                writeErrors++
+                                lastWriteError = "AudioTrack.write returned $w"
+                                break
+                            }
+                            off += w
+                            totalWritten += w
                         }
+                        if (totalWritten > 0) {
+                            pcmBytesWritten += totalWritten
+                            bytesWritten += totalWritten
+                            lastPcmAt = System.currentTimeMillis()
+                        }
+                        // (An empty frame writes nothing and is
+                        // not an error; a failed write is already
+                        // recorded above.)
                     }
                     try {
                         c.releaseOutputBuffer(outIndex, false)
