@@ -90,6 +90,23 @@ import kotlin.random.Random
 //      up. (The OpusHead itself was checked and is correct:
 //      19 bytes, RFC 7845 layout, little-endian.)
 //
+//   8. v3.8: the decoder is silently eating valid-looking input.
+//      v3.7's test fed all 1359 RTP packets to the decoder, the
+//      decoder was restarted once, and it produced ZERO output
+//      buffers — with no decoder error recorded at all. So either
+//      the decoder's configuration is wrong for this stream
+//      (wrong OpusHead pre-skip, missing csd-1/csd-2, or similar)
+//      or the payload is not raw Opus as the decoder expects.
+//      v3.8 does two things: it inspects the first RTP payload
+//      (first 8 bytes as hex, Opus TOC decoded, payload length
+//      stats) and reports it in the failure status, and it runs a
+//      decoder-config fallback chain — A: csd-0 OpusHead pre-skip
+//      0 (current); B: csd-0 OpusHead pre-skip 312; C: csd-0
+//      pre-skip 312 + csd-1 (pre-skip as 8-byte little-endian
+//      long) + csd-2 (empty); D: no csd buffers at all — giving
+//      each config 200 packets to prove itself. The watchdog is
+//      60 s so all four configs get a fair trial.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -360,9 +377,14 @@ class PrivateListeningSession(
         // constant 95E610D0-7C29-44EF-FB0F-97F1FCE4C297 (each hex
         // digit v -> hex digit for (24 - v) & 15). Used raw.
         private const val AUTH_KEY = "F3A278B8-1C6F-44A9-9D89-F1979CA4C6F1"
-        private const val NO_AUDIO_TIMEOUT_MS = 30_000L
+        private const val NO_AUDIO_TIMEOUT_MS = 60_000L
         private const val SILENCE_TIMEOUT_MS = 60_000L
         private const val RR_INTERVAL_MS = 5_000L
+        // v3.8: packets each decoder config gets to prove itself
+        // before the chain moves on (200 packets ≈ 4.5 s at the
+        // ~45 packets/s the TV sends; 4 configs ≈ 18 s, inside
+        // the 60 s watchdog).
+        private const val DECODER_CONFIG_TRIAL_PACKETS = 200L
     }
 
     @Volatile var running = false
@@ -411,6 +433,31 @@ class PrivateListeningSession(
     @Volatile private var lastWriteError = ""
     @Volatile private var lastDecoderError = ""
     @Volatile private var decoderRestarts = 0
+
+    // v3.8 decoder-config fallback chain (see file header).
+    // 0 = A: csd-0 OpusHead pre-skip 0 (the v3.4–v3.7 config);
+    // 1 = B: csd-0 OpusHead pre-skip 312; 2 = C: csd-0 pre-skip
+    // 312 + csd-1 (pre-skip as 8-byte LE long) + csd-2 (empty);
+    // 3 = D: no csd buffers at all. packetsAtConfigStart is the
+    // rtpPackets count when the current config started, so each
+    // config gets DECODER_CONFIG_TRIAL_PACKETS packets to prove
+    // itself before the chain moves on.
+    @Volatile private var decoderConfigIndex = 0
+    private var packetsAtConfigStart = 0L
+
+    // v3.8 first-payload inspection (see file header): the first
+    // RTP payload's bytes, Opus TOC decoded, and payload length
+    // stats. Reported in the failure status, so a payload that
+    // is not raw Opus is visible from the text alone.
+    @Volatile private var firstPayloadHex = ""
+    @Volatile private var firstPayloadLen = 0
+    @Volatile private var minPayloadLen = Int.MAX_VALUE
+    @Volatile private var maxPayloadLen = 0
+    @Volatile private var tocConfig = -1
+    @Volatile private var tocStereo = false
+    @Volatile private var tocFrameCode = -1
+    @Volatile private var tocValid = false
+    private var payloadInspected = false
 
     fun start() {
         if (running) return
@@ -592,27 +639,86 @@ class PrivateListeningSession(
     // so the next test tells us exactly where it stops — "nothing
     // arrived" vs "arrived but could not be decoded" vs "decoded
     // but never reached the earphones" are three different fixes.
+    // v3.8 also reports which decoder configs were tried and the
+    // first-payload inspection, so a payload that is not raw Opus
+    // is visible from the text alone.
     private fun noAudioFailure(): String {
         val ncli = if (tvNcliSeen) "yes" else "no"
         val xdly = if (xdlyUs != null) ", XDLY ${xdlyUs!! / 1000} ms" else ""
         val accepted = if (saoAccepted) "TV accepted the request" else "TV didn't answer the request"
         val err = if (lastDecoderError.isNotEmpty()) ", last decoder error: $lastDecoderError" else ""
+        val configsTried = (0..decoderConfigIndex).joinToString(", ") { decoderConfigName(it) }
         val stage: String = when {
             rtpPackets == 0 -> "no packets arrived at all"
             packetsFedToDecoder == 0L ->
                 "$rtpPackets packets arrived, 0 fed to the decoder (input starved $inputStarved times$err)"
-            outputBuffers == 0L -> {
-                val restarted = if (decoderRestarts > 0) ", decoder restarted once" else ""
-                "$rtpPackets packets arrived, $packetsFedToDecoder fed to the decoder, 0 decoded$err$restarted"
-            }
+            outputBuffers == 0L ->
+                "$rtpPackets packets arrived, $packetsFedToDecoder fed to the decoder, 0 decoded$err (decoder configs tried: $configsTried)"
             pcmBytesWritten == 0L -> {
                 val werr = if (lastWriteError.isNotEmpty()) " ($lastWriteError)" else ""
                 "$rtpPackets packets arrived, $outputBuffers frames decoded, 0 bytes written to earphones$werr"
             }
             else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written"
         }
-        return "no audio in 30 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly). " +
+        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}). " +
             "Try playing a show first, then tap the headphones button."
+    }
+
+    // v3.8: one-line summary of the first RTP payload, for the
+    // failure status. If the payload does not parse as Opus, the
+    // text says so outright — that answer alone decides whether
+    // the next fix is in the decoder config or in the payload
+    // handling.
+    private fun payloadInspectionText(): String {
+        if (!payloadInspected) return "no audio payload seen"
+        val validity = if (tocValid) "looks like Opus" else "payload does not look like Opus"
+        val lenStats = if (minPayloadLen == Int.MAX_VALUE) {
+            "payload len $firstPayloadLen bytes"
+        } else {
+            "payload len $firstPayloadLen bytes (min $minPayloadLen, max $maxPayloadLen)"
+        }
+        return "first audio bytes: $firstPayloadHex, TOC config $tocConfig, stereo ${if (tocStereo) 1 else 0}, frames/code $tocFrameCode, $lenStats — $validity"
+    }
+
+    // v3.8: inspect one RTP payload (the first one, plus length
+    // stats for every packet). Records the first 8 bytes as hex,
+    // decodes the Opus TOC byte (RFC 6716 §3.1: config =
+    // bits 7-3, stereo = bit 2, frame-count code = bits 1-0),
+    // and checks the payload parses as Opus at all: at least 2
+    // bytes, and for frame-count codes 1/2/3 the size byte(s)
+    // must be in range. All Opus configs 0-31 map to a valid
+    // frame size, so the config bits alone never invalidate.
+    private fun inspectPayload(payload: ByteArray) {
+        if (payload.isEmpty()) return
+        if (payload.size < minPayloadLen) minPayloadLen = payload.size
+        if (payload.size > maxPayloadLen) maxPayloadLen = payload.size
+        if (payloadInspected) return
+        payloadInspected = true
+        firstPayloadLen = payload.size
+        val n = minOf(8, payload.size)
+        firstPayloadHex = payload.copyOfRange(0, n).joinToString(" ") {
+            "%02X".format(it.toInt() and 0xFF)
+        }
+        val toc = payload[0].toInt() and 0xFF
+        tocConfig = (toc shr 3) and 0x1F
+        tocStereo = (toc and 0x04) != 0
+        tocFrameCode = toc and 0x03
+        tocValid = when {
+            payload.size < 2 -> false
+            tocFrameCode == 1 -> (payload.size - 1) % 2 == 0
+            tocFrameCode == 2 -> {
+                val n1 = payload[1].toInt() and 0xFF
+                n1 in 1..251 && 2 + n1 < payload.size
+            }
+            tocFrameCode == 3 -> {
+                // Arbitrary frame count (RFC 7587 §4.2): byte 1
+                // is the frame count (1..48); the size bytes
+                // follow, so at least 3 bytes must be present.
+                val count = payload[1].toInt() and 0xFF
+                count in 1..48 && payload.size >= 3
+            }
+            else -> true // code 0: single frame
+        }
     }
 
     // --- WebSocket auth ----------------------------------------------------
@@ -819,9 +925,38 @@ class PrivateListeningSession(
 
     // --- RTP receive + Opus decode + playback -------------------------------
 
-    private fun setupDecoder() {
+    // v3.8 decoder-config fallback chain (see file header).
+    // Config A (0) is the v3.4–v3.7 setup; B/C/D are the fallbacks
+    // the chain tries when a config produces no output in 200
+    // packets. If a config fails to start (configure throws), the
+    // error is recorded and the chain moves on after the next
+    // trial window — the failure status names the config.
+    private fun decoderConfigName(config: Int): String = when (config) {
+        0 -> "A"
+        1 -> "B"
+        2 -> "C"
+        else -> "D"
+    }
+
+    private fun setupDecoder(config: Int = decoderConfigIndex) {
         val format = MediaFormat.createAudioFormat("audio/opus", SAMPLE_RATE, 2)
-        format.setByteBuffer("csd-0", opusHead())
+        when (config) {
+            0 -> format.setByteBuffer("csd-0", opusHead(0)) // A
+            1 -> format.setByteBuffer("csd-0", opusHead(312)) // B
+            2 -> {
+                // C: csd-0 pre-skip 312 + csd-1 (pre-skip as an
+                // 8-byte little-endian long) + csd-2 (empty) —
+                // the three-buffer setup some Android Opus
+                // decoders expect (ExoPlayer-style).
+                format.setByteBuffer("csd-0", opusHead(312))
+                val skip = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                skip.putLong(312)
+                skip.flip()
+                format.setByteBuffer("csd-1", skip)
+                format.setByteBuffer("csd-2", ByteBuffer.allocate(0))
+            }
+            else -> { /* D: no csd buffers at all */ }
+        }
         val c = MediaCodec.createDecoderByType("audio/opus")
         c.configure(format, null, null, 0)
         c.start()
@@ -830,13 +965,15 @@ class PrivateListeningSession(
     }
 
     // OpusHead (RFC 7845) for a raw Opus stream: "OpusHead", version
-    // 1, 2 channels, pre-skip 0, 48000 Hz, gain 0, mapping family 0.
-    private fun opusHead(): ByteBuffer {
+    // 1, 2 channels, pre-skip, 48000 Hz, gain 0, mapping family 0.
+    // Pre-skip 0 is the v3.4–v3.7 value; 312 is the standard Opus
+    // encoder delay at 48 kHz (configs B/C).
+    private fun opusHead(preSkip: Int): ByteBuffer {
         val b = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN)
         b.put("OpusHead".toByteArray(Charsets.UTF_8))
         b.put(1)
         b.put(2)
-        b.putShort(0)
+        b.putShort(preSkip.toShort())
         b.putInt(SAMPLE_RATE)
         b.putShort(0)
         b.put(0)
@@ -890,6 +1027,7 @@ class PrivateListeningSession(
         val socket = udp ?: return
         try {
             setupDecoder()
+            packetsAtConfigStart = 0 // config A trial starts now
         } catch (e: Exception) {
             fail("this phone can't decode Opus audio")
             return
@@ -972,20 +1110,27 @@ class PrivateListeningSession(
             // handshake already went out after the TV's XDLY.
             maybeSendHandshake()
             val payload = buf.copyOfRange(headerLen, len)
+            // v3.8: record the first payload's bytes / TOC /
+            // length stats (and length stats for every packet) —
+            // the failure status reports them.
+            inspectPayload(payload)
             if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
                 sendReceiverReport()
                 lastRrAt = System.currentTimeMillis()
             }
             if (decodeAndPlay(payload, ts) && !gotAudio) {
                 gotAudio = true
-                onStatus("Private listening on — TV audio is playing on your phone.")
+                onStatus("Private listening on — TV audio is playing on your phone (decoder config ${decoderConfigName(decoderConfigIndex)}).")
             }
-            // v3.7: 200 packets in and the decoder has produced
-            // nothing — it may be wedged from startup. Recreate
-            // it once; if it still produces nothing, the 30 s
-            // watchdog fires with the full stage counts.
-            if (!gotAudio && rtpPackets >= 200 && outputBuffers == 0L && decoderRestarts == 0) {
-                restartDecoder()
+            // v3.8: the current decoder config has had its trial
+            // window and produced nothing — move to the next
+            // config in the chain (A -> B -> C -> D). If all four
+            // have been tried, the 60 s watchdog fires with the
+            // full stage counts.
+            if (!gotAudio && outputBuffers == 0L &&
+                rtpPackets - packetsAtConfigStart >= DECODER_CONFIG_TRIAL_PACKETS
+            ) {
+                advanceDecoderConfig()
             }
             checkHandshakeDue()
         }
@@ -1045,10 +1190,16 @@ class PrivateListeningSession(
         return (ms * 1000.0).toLong()
     }
 
-    // v3.7: the decoder has had 200 packets and produced nothing
-    // — it may be wedged from startup. Tear it down and build a
-    // fresh one, once. Returns true if the new decoder started.
-    private fun restartDecoder(): Boolean {
+    // v3.8: the current decoder config has had
+    // DECODER_CONFIG_TRIAL_PACKETS packets and produced nothing
+    // — move to the next config in the chain (A -> B -> C -> D).
+    // Returns true if a new config was started, false when all
+    // four have been tried (the 60 s watchdog then fires with
+    // the full stage counts). A config that fails to start is
+    // recorded and skipped the same way.
+    private fun advanceDecoderConfig(): Boolean {
+        if (decoderConfigIndex >= 3) return false
+        decoderConfigIndex++
         decoderRestarts++
         try {
             codec?.stop()
@@ -1059,12 +1210,13 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         codec = null
+        packetsAtConfigStart = rtpPackets
         return try {
-            setupDecoder()
+            setupDecoder(decoderConfigIndex)
             lastDecoderError = ""
             true
         } catch (e: Exception) {
-            lastDecoderError = "decoder restart failed: ${e.message ?: e.javaClass.simpleName}"
+            lastDecoderError = "decoder config ${decoderConfigName(decoderConfigIndex)} failed to start: ${e.message ?: e.javaClass.simpleName}"
             false
         }
     }
