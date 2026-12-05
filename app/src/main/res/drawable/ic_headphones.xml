@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Headphones (private listening): band plus two ear pads. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4,15 V12 A8,8 0 0,1 20,12 V15"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2.5,13h3v7h-3z M18.5,13h3v7h-3z" />
+</vector>
