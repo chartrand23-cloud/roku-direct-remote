@@ -72,6 +72,24 @@ import kotlin.random.Random
 //      RTP packets, and whether the TV's NCLI arrived, and the
 //      failure status reports those numbers.
 //
+//   7. v3.7: the TV DOES send audio — v3.6's test showed 1068 RTP
+//      packets arriving — but the user heard nothing and the
+//      session still failed with "no audio". So the break is
+//      downstream of the network, in decode/playback: the
+//      decoder produced zero output buffers. v3.7 fixes that
+//      path: RTP padding is stripped, multi-frame Opus packets
+//      are split (RFC 7587 — MediaCodec wants one Opus packet
+//      per input buffer), every decoder/AudioTrack error is
+//      recorded instead of swallowed, each stage is counted
+//      (fed / decoded / bytes written), and the decoder is
+//      recreated once if 200 packets produce no output. The
+//      failure status now names the exact stage that produced
+//      nothing, so the next test is diagnostic from the text
+//      alone. "Audio arrived" now means PCM bytes were actually
+//      written to the AudioTrack — not just that a packet showed
+//      up. (The OpusHead itself was checked and is correct:
+//      19 bytes, RFC 7845 layout, little-endian.)
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -380,6 +398,20 @@ class PrivateListeningSession(
     private var lastVdlySent: Int? = null
     private val handshakeLock = Any()
 
+    // v3.7 decode/playback diagnostics (see file header). Every
+    // stage of packets -> decoder -> earphones is counted, and
+    // the first decoder/AudioTrack error is kept, so the failure
+    // status can name the exact stage that produced nothing.
+    @Volatile private var packetsFedToDecoder = 0L
+    @Volatile private var inputStarved = 0L
+    @Volatile private var framesDroppedOversize = 0L
+    @Volatile private var outputBuffers = 0L
+    @Volatile private var pcmBytesWritten = 0L
+    @Volatile private var writeErrors = 0L
+    @Volatile private var lastWriteError = ""
+    @Volatile private var lastDecoderError = ""
+    @Volatile private var decoderRestarts = 0
+
     fun start() {
         if (running) return
         running = true
@@ -556,15 +588,30 @@ class PrivateListeningSession(
         }
     }
 
-    // Failure text for the no-audio timeout: report what the
-    // session actually saw, so the next test tells us exactly
-    // where it stops.
+    // Failure text for the no-audio timeout: report every stage,
+    // so the next test tells us exactly where it stops — "nothing
+    // arrived" vs "arrived but could not be decoded" vs "decoded
+    // but never reached the earphones" are three different fixes.
     private fun noAudioFailure(): String {
         val ncli = if (tvNcliSeen) "yes" else "no"
         val xdly = if (xdlyUs != null) ", XDLY ${xdlyUs!! / 1000} ms" else ""
         val accepted = if (saoAccepted) "TV accepted the request" else "TV didn't answer the request"
-        return "no audio in 30 s ($accepted; $rtpPackets audio packets, " +
-            "$udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly). " +
+        val err = if (lastDecoderError.isNotEmpty()) ", last decoder error: $lastDecoderError" else ""
+        val stage: String = when {
+            rtpPackets == 0 -> "no packets arrived at all"
+            packetsFedToDecoder == 0L ->
+                "$rtpPackets packets arrived, 0 fed to the decoder (input starved $inputStarved times$err)"
+            outputBuffers == 0L -> {
+                val restarted = if (decoderRestarts > 0) ", decoder restarted once" else ""
+                "$rtpPackets packets arrived, $packetsFedToDecoder fed to the decoder, 0 decoded$err$restarted"
+            }
+            pcmBytesWritten == 0L -> {
+                val werr = if (lastWriteError.isNotEmpty()) " ($lastWriteError)" else ""
+                "$rtpPackets packets arrived, $outputBuffers frames decoded, 0 bytes written to earphones$werr"
+            }
+            else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written"
+        }
+        return "no audio in 30 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly). " +
             "Try playing a show first, then tap the headphones button."
     }
 
@@ -877,7 +924,7 @@ class PrivateListeningSession(
                 return
             }
             udpPackets6970++
-            val len = packet.length
+            var len = packet.length
             if (len < 12) continue
             val b0 = buf[0].toInt() and 0xFF
             val b1 = buf[1].toInt() and 0xFF
@@ -890,6 +937,13 @@ class PrivateListeningSession(
                 // right place.
                 lastRtpSender = packet.address to packet.port
                 continue
+            }
+            // v3.7: strip RTP padding (P bit) — trailing padding
+            // bytes are not part of the Opus frame and would make
+            // the decoder reject the whole packet.
+            if ((b0 and 0x20) != 0 && len > 12) {
+                val pad = buf[len - 1].toInt() and 0xFF
+                if (pad in 1 until len) len -= pad
             }
             lastRtpSender = packet.address to packet.port
             lastRtpAt = System.currentTimeMillis()
@@ -926,37 +980,158 @@ class PrivateListeningSession(
                 gotAudio = true
                 onStatus("Private listening on — TV audio is playing on your phone.")
             }
+            // v3.7: 200 packets in and the decoder has produced
+            // nothing — it may be wedged from startup. Recreate
+            // it once; if it still produces nothing, the 30 s
+            // watchdog fires with the full stage counts.
+            if (!gotAudio && rtpPackets >= 200 && outputBuffers == 0L && decoderRestarts == 0) {
+                restartDecoder()
+            }
             checkHandshakeDue()
         }
     }
 
-    private fun decodeAndPlay(payload: ByteArray, rtpTs: Long): Boolean {
-        val c = codec ?: return false
-        val ptsUs = rtpTs * 1_000_000L / SAMPLE_RATE
-        try {
-            val inIndex = c.dequeueInputBuffer(10_000)
-            if (inIndex >= 0) {
-                val inBuf = c.getInputBuffer(inIndex) ?: return false
-                inBuf.clear()
-                if (payload.size > inBuf.remaining()) return false
-                inBuf.put(payload)
-                c.queueInputBuffer(inIndex, 0, payload.size, ptsUs, 0)
+    // v3.7: split one RTP payload into individual Opus packets
+    // (RFC 7587 §4.2). MediaCodec expects exactly one Opus packet
+    // per input buffer; Roku may pack two 10 ms frames into one
+    // 20 ms RTP packet, and feeding both frames as one buffer is
+    // malformed input the decoder silently rejects — which is the
+    // prime suspect for v3.6's "1068 packets in, zero sound out".
+    // Each returned frame is a complete Opus packet (TOC byte +
+    // frame data). Anything we cannot parse safely falls back to
+    // the whole payload as a single frame (the old behaviour).
+    private fun splitOpusFrames(payload: ByteArray): List<ByteArray> {
+        if (payload.size < 2) return listOf(payload)
+        val toc = payload[0]
+        return when (toc.toInt() and 0x03) {
+            0 -> listOf(payload)
+            1 -> {
+                // Two frames, equal size.
+                val rest = payload.size - 1
+                if (rest <= 0 || rest % 2 != 0) return listOf(payload)
+                val half = rest / 2
+                listOf(
+                    byteArrayOf(toc) + payload.copyOfRange(1, 1 + half),
+                    byteArrayOf(toc) + payload.copyOfRange(1 + half, payload.size)
+                )
             }
-        } catch (e: Exception) {
-            return false
+            2 -> {
+                // Two frames, different sizes: byte 1 is the
+                // length of frame 1 (0..251 = direct; 252+ uses
+                // an extended form we do not parse — fall back).
+                val n1 = payload[1].toInt() and 0xFF
+                if (n1 <= 0 || n1 > 251) return listOf(payload)
+                val end1 = 2 + n1
+                if (end1 >= payload.size) return listOf(payload)
+                listOf(
+                    byteArrayOf(toc) + payload.copyOfRange(2, end1),
+                    byteArrayOf(toc) + payload.copyOfRange(end1, payload.size)
+                )
+            }
+            else -> listOf(payload) // code 3 (arbitrary count) — fall back
         }
-        return drainOutput()
     }
 
-    private fun drainOutput(): Boolean {
+    // Frame duration in microseconds from the Opus TOC config
+    // byte (RFC 6716 §3.1): configs 0-11 -> 10/20/40/60 ms,
+    // 12-15 -> 10/20 ms, 16-31 (CELT) -> 2.5/5/10/20 ms.
+    private fun opusFrameDurationUs(toc: Int): Long {
+        val config = (toc shr 3) and 0x1F
+        val ms: Double = when {
+            config < 12 -> doubleArrayOf(10.0, 20.0, 40.0, 60.0)[config % 4]
+            config < 16 -> doubleArrayOf(10.0, 20.0)[config % 2]
+            else -> doubleArrayOf(2.5, 5.0, 10.0, 20.0)[config % 4]
+        }
+        return (ms * 1000.0).toLong()
+    }
+
+    // v3.7: the decoder has had 200 packets and produced nothing
+    // — it may be wedged from startup. Tear it down and build a
+    // fresh one, once. Returns true if the new decoder started.
+    private fun restartDecoder(): Boolean {
+        decoderRestarts++
+        try {
+            codec?.stop()
+        } catch (e: Exception) {
+        }
+        try {
+            codec?.release()
+        } catch (e: Exception) {
+        }
+        codec = null
+        return try {
+            setupDecoder()
+            lastDecoderError = ""
+            true
+        } catch (e: Exception) {
+            lastDecoderError = "decoder restart failed: ${e.message ?: e.javaClass.simpleName}"
+            false
+        }
+    }
+
+    // Feed one RTP payload's Opus frame(s) to the decoder and
+    // drain whatever PCM comes out. Returns true only when PCM
+    // bytes were actually written to the AudioTrack — that is the
+    // honest "audible sound" signal the watchdog uses. v3.6's
+    // version returned true whenever the decoder produced an
+    // output buffer, and swallowed every queue/dequeue exception,
+    // so a dead decoder looked exactly like "no audio arrived".
+    private fun decodeAndPlay(payload: ByteArray, rtpTs: Long): Boolean {
         val c = codec ?: return false
-        var wroteAny = false
+        val frames = splitOpusFrames(payload)
+        val basePtsUs = rtpTs * 1_000_000L / SAMPLE_RATE
+        val frameUs = if (payload.isNotEmpty()) {
+            opusFrameDurationUs(payload[0].toInt() and 0xFF)
+        } else {
+            20_000L
+        }
+        var ptsUs = basePtsUs
+        for (frame in frames) {
+            try {
+                val inIndex = c.dequeueInputBuffer(10_000)
+                if (inIndex < 0) {
+                    // No input buffer free — the codec is not
+                    // consuming. Count it instead of dropping
+                    // the frame silently.
+                    inputStarved++
+                    continue
+                }
+                val inBuf = c.getInputBuffer(inIndex)
+                if (inBuf == null) {
+                    inputStarved++
+                    continue
+                }
+                inBuf.clear()
+                if (frame.size > inBuf.remaining()) {
+                    framesDroppedOversize++
+                    continue
+                }
+                inBuf.put(frame)
+                c.queueInputBuffer(inIndex, 0, frame.size, ptsUs, 0)
+                packetsFedToDecoder++
+            } catch (e: Exception) {
+                lastDecoderError = e.message ?: e.javaClass.simpleName
+                return false
+            }
+            ptsUs += frameUs
+        }
+        return drainOutput(10_000) > 0
+    }
+
+    // Drain decoded PCM to the AudioTrack. Returns the number of
+    // PCM bytes actually written (write() > 0). Any decoder or
+    // AudioTrack error is recorded, never swallowed, for the
+    // diagnostic status.
+    private fun drainOutput(timeoutUs: Long): Int {
+        val c = codec ?: return 0
+        var bytesWritten = 0
         val info = MediaCodec.BufferInfo()
         while (true) {
             val outIndex = try {
-                c.dequeueOutputBuffer(info, 0)
+                c.dequeueOutputBuffer(info, timeoutUs)
             } catch (e: Exception) {
-                return wroteAny
+                lastDecoderError = e.message ?: e.javaClass.simpleName
+                return bytesWritten
             }
             when {
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -971,15 +1146,26 @@ class PrivateListeningSession(
                 outIndex >= 0 -> {
                     val outBuf = c.getOutputBuffer(outIndex)
                     if (outBuf != null && info.size > 0) {
+                        outputBuffers++
                         val bytes = ByteArray(info.size)
                         outBuf.get(bytes)
                         ensureTrack(currentChannels)
-                        track?.write(bytes, 0, bytes.size)
-                        wroteAny = true
+                        val written = track?.write(bytes, 0, bytes.size) ?: -1
+                        if (written > 0) {
+                            pcmBytesWritten += written
+                            bytesWritten += written
+                        } else {
+                            writeErrors++
+                            lastWriteError = "AudioTrack.write returned $written"
+                        }
                     }
-                    c.releaseOutputBuffer(outIndex, false)
+                    try {
+                        c.releaseOutputBuffer(outIndex, false)
+                    } catch (e: Exception) {
+                        lastDecoderError = e.message ?: e.javaClass.simpleName
+                    }
                 }
-                else -> return wroteAny
+                else -> return bytesWritten
             }
         }
     }
