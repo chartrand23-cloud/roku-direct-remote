@@ -50,6 +50,7 @@ import java.net.URL
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
 
@@ -88,6 +89,21 @@ class MainActivity : AppCompatActivity() {
 
     private val pickedMovies = mutableListOf<PickedMovie>()
     private val movieExecutor = Executors.newCachedThreadPool()
+
+    // ---- Auto-discovery (v3.0) -------------------------------------------
+    // Finds every Roku TV / stick on this Wi-Fi (or phone hotspot) so
+    // the app works for anyone, not just one TV at one IP. SSDP
+    // M-SEARCH with ST roku:ecp is the standard Roku discovery;
+    // the subnet sweep is the fallback for links where multicast
+    // does not reach the TV (e.g. phone-as-hotspot).
+    private data class RokuDevice(val name: String, val ip: String)
+
+    private lateinit var foundDevicesLayout: LinearLayout
+    private lateinit var scanStatusText: TextView
+    private val foundDevices = mutableListOf<RokuDevice>()
+    private val discoveryExecutor = Executors.newCachedThreadPool()
+    private val subnetExecutor = Executors.newFixedThreadPool(32)
+    @Volatile private var scanning = false
 
     @Volatile private var httpServer: ServerSocket? = null
     @Volatile private var httpPort: Int = 8080
@@ -191,6 +207,8 @@ class MainActivity : AppCompatActivity() {
         ipField = findViewById(R.id.ipField)
         movieText = findViewById(R.id.movieText)
         serverText = findViewById(R.id.serverText)
+        foundDevicesLayout = findViewById(R.id.foundDevicesLayout)
+        scanStatusText = findViewById(R.id.scanStatusText)
 
         manager = getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
         channel = manager.initialize(this, mainLooper, null)
@@ -237,13 +255,26 @@ class MainActivity : AppCompatActivity() {
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
         findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
+        // v3.0: the keyboard button is now a toggle — tap again to
+        // hide the typing box and put the phone keyboard away.
         findViewById<Button>(R.id.keyboardIconButton).setOnClickListener {
             val input = findViewById<EditText>(R.id.keyboardInput)
-            input.visibility = View.VISIBLE
-            input.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            if (input.visibility == View.VISIBLE) {
+                input.visibility = View.GONE
+                input.clearFocus()
+                imm.hideSoftInputFromWindow(input.windowToken, 0)
+            } else {
+                input.visibility = View.VISIBLE
+                input.requestFocus()
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            }
         }
+        // v3.0: auto-discovery — Find Rokus scans for Roku TVs/sticks,
+        // Scan the network sweeps the subnet as a fallback.
+        findViewById<Button>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
+        findViewById<Button>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
+        loadSavedDevices()
         val statusPanel = findViewById<LinearLayout>(R.id.statusPanel)
         findViewById<Button>(R.id.statusToggleButton).setOnClickListener {
             val show = statusPanel.visibility != View.VISIBLE
@@ -389,6 +420,252 @@ class MainActivity : AppCompatActivity() {
             conn.responseCode == 200 && body.contains("device-info")
         } catch (e: Exception) {
             false
+        }
+    }
+
+    // ---- Auto-discovery (v3.0) -------------------------------------------
+
+    private fun prefs() =
+        getSharedPreferences("roku_direct", Context.MODE_PRIVATE)
+
+    /** Saved Rokus from earlier scans, shown again so the user can
+     *  tap to reconnect without scanning every time. */
+    private fun loadSavedDevices() {
+        foundDevices.clear()
+        val saved = prefs().getStringSet("saved_rokus", emptySet()) ?: emptySet()
+        for (entry in saved) {
+            val sep = entry.indexOf('\u001f')
+            if (sep > 0) {
+                val name = entry.substring(0, sep)
+                val ip = entry.substring(sep + 1)
+                if (ip.isNotEmpty() && foundDevices.none { it.ip == ip }) {
+                    foundDevices.add(RokuDevice(name, ip))
+                }
+            }
+        }
+        foundDevices.sortBy { it.name }
+        refreshFoundDevicesList()
+        if (foundDevices.isNotEmpty()) {
+            scanStatusText.text =
+                "Saved Roku(s) — tap one to connect, or Find Rokus to scan again."
+        }
+    }
+
+    private fun saveDevice(device: RokuDevice) {
+        val existing = foundDevices.indexOfFirst { it.ip == device.ip }
+        if (existing >= 0) foundDevices[existing] = device
+        else foundDevices.add(device)
+        foundDevices.sortBy { it.name }
+        val set = foundDevices.map { "${it.name}\u001f${it.ip}" }.toSet()
+        prefs().edit().putStringSet("saved_rokus", set).apply()
+        refreshFoundDevicesList()
+    }
+
+    private fun addFoundDevice(device: RokuDevice) {
+        val existing = foundDevices.indexOfFirst { it.ip == device.ip }
+        if (existing >= 0) {
+            if (foundDevices[existing].name != device.name) saveDevice(device)
+        } else {
+            saveDevice(device)
+        }
+    }
+
+    /** Rebuilds the tap-to-connect buttons in the Status & TV IP panel. */
+    private fun refreshFoundDevicesList() {
+        runOnUiThread {
+            foundDevicesLayout.removeAllViews()
+            val density = resources.displayMetrics.density
+            val height = (56 * density).toInt()
+            val topMargin = (8 * density).toInt()
+            for (device in foundDevices) {
+                val b = Button(this@MainActivity).apply {
+                    text = "${device.name} — ${device.ip}"
+                    textAllCaps = false
+                    setTextColor(ContextCompat.getColor(
+                        this@MainActivity, R.color.text_primary))
+                    textSize = 15f
+                    setBackgroundResource(R.drawable.btn_dark)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, height).apply {
+                        this.topMargin = topMargin
+                    }
+                    setOnClickListener { selectDevice(device) }
+                }
+                foundDevicesLayout.addView(b)
+            }
+        }
+    }
+
+    /** Use this Roku from now on: set the IP, remember it, hide the panel. */
+    private fun selectDevice(device: RokuDevice) {
+        targetIp = device.ip
+        ipField.setText(device.ip)
+        saveDevice(device)
+        setStatus("Connected to ${device.name} (${device.ip}) — remote buttons are live.")
+        findViewById<LinearLayout>(R.id.statusPanel).visibility = View.GONE
+        findViewById<Button>(R.id.statusToggleButton).text = "Show status & TV IP"
+    }
+
+    /** GET /query/device-info and pull the friendly name + model out
+     *  of the XML. Returns null if this address is not a Roku. */
+    private fun fetchRokuName(ip: String, timeoutMs: Int = 2000): String? {
+        return try {
+            val conn = URL("http://$ip:8060/query/device-info")
+                .openConnection() as HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.requestMethod = "GET"
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.bufferedReader().readText()
+            if (!body.contains("device-info")) return null
+            val name = Regex("<friendly-device-name>([^<]+)</friendly-device-name>")
+                .find(body)?.groupValues?.get(1)?.trim()
+            val model = Regex("<model-name>([^<]+)</model-name>")
+                .find(body)?.groupValues?.get(1)?.trim()
+            when {
+                !name.isNullOrEmpty() && !model.isNullOrEmpty() -> "$name ($model)"
+                !name.isNullOrEmpty() -> name
+                !model.isNullOrEmpty() -> "Roku $model"
+                else -> "Roku TV"
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** SSDP M-SEARCH with ST roku:ecp, sent on the same interface
+     *  the TV is on (same pattern as startSsdp in v1.3: bind the
+     *  multicast socket to the hotspot / Wi-Fi interface, not the
+     *  mobile-data default). Listens ~4 seconds for replies. */
+    private fun startRokuScan() {
+        if (scanning) { toast("Already scanning…"); return }
+        scanning = true
+        scanStatusText.text = "Scanning…"
+        discoveryExecutor.execute {
+            var lock: WifiManager.MulticastLock? = null
+            var socket: MulticastSocket? = null
+            try {
+                val wifi = applicationContext.getSystemService(
+                    Context.WIFI_SERVICE) as WifiManager
+                lock = wifi.createMulticastLock("roku-discovery")
+                lock.setReferenceCounted(true)
+                lock.acquire()
+                val myIp = serverIp()
+                val iface = try {
+                    if (myIp != null) NetworkInterface.getByInetAddress(
+                        InetAddress.getByName(myIp)) else null
+                } catch (e: Exception) { null }
+                socket = MulticastSocket()
+                socket.reuseAddress = true
+                try { socket.timeToLive = 2 } catch (ignored: Exception) {}
+                if (iface != null) {
+                    try { socket.networkInterface = iface } catch (ignored: Exception) {}
+                }
+                socket.soTimeout = 1200
+                val msg = ("M-SEARCH * HTTP/1.1\r\n" +
+                    "HOST: 239.255.255.250:1900\r\n" +
+                    "MAN: \"ns=01\"\r\n" +
+                    "MX: 3\r\n" +
+                    "ST: roku:ecp\r\n\r\n").toByteArray(Charsets.UTF_8)
+                val group = InetAddress.getByName("239.255.255.250")
+                val foundIps = mutableSetOf<String>()
+                val deadline = System.currentTimeMillis() + 4000
+                var sent = 0
+                while (System.currentTimeMillis() < deadline) {
+                    if (sent < 3) {
+                        try {
+                            socket.send(DatagramPacket(msg, msg.size, group, 1900))
+                            sent++
+                        } catch (ignored: Exception) {}
+                    }
+                    try {
+                        val buf = ByteArray(2048)
+                        val packet = DatagramPacket(buf, buf.size)
+                        socket.receive(packet)
+                        val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                        val loc = Regex("LOCATION:\\s*http://([0-9.]+):8060/?",
+                            RegexOption.IGNORE_CASE)
+                            .find(text)?.groupValues?.get(1)
+                        if (loc != null && foundIps.add(loc)) {
+                            val name = fetchRokuName(loc) ?: "Roku ($loc)"
+                            addFoundDevice(RokuDevice(name, loc))
+                            runOnUiThread {
+                                scanStatusText.text =
+                                    "Found ${foundDevices.size} Roku(s) — tap one to connect."
+                            }
+                        }
+                    } catch (e: java.net.SocketTimeoutException) {
+                        // No reply in this window; loop until the deadline.
+                    } catch (ignored: Exception) {
+                    }
+                }
+                runOnUiThread {
+                    scanStatusText.text = if (foundDevices.isEmpty()) {
+                        "No Rokus found — check the TV is on and on the " +
+                            "same Wi-Fi, or enter the IP below."
+                    } else {
+                        "Found ${foundDevices.size} Roku(s) — tap one to connect."
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { scanStatusText.text = "Scan failed: ${e.message}" }
+            } finally {
+                scanning = false
+                try { socket?.close() } catch (ignored: Exception) {}
+                try { lock?.release() } catch (ignored: Exception) {}
+            }
+        }
+    }
+
+    /** Fallback for links where multicast does not reach the TV
+     *  (e.g. phone-as-hotspot): sweep the phone's /24 subnet and
+     *  list every address answering on port 8060. */
+    private fun startSubnetScan() {
+        if (scanning) { toast("Already scanning…"); return }
+        val baseIp = serverIp()
+            ?: ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        if (baseIp.isNullOrEmpty()) {
+            scanStatusText.text =
+                "No network to scan — connect to Wi-Fi or the hotspot first."
+            return
+        }
+        val prefix = baseIp.substringBeforeLast('.', "")
+        if (prefix.isEmpty()) {
+            scanStatusText.text =
+                "No network to scan — connect to Wi-Fi or the hotspot first."
+            return
+        }
+        scanning = true
+        scanStatusText.text = "Scanning $prefix.1 – $prefix.254…"
+        val remaining = AtomicInteger(254)
+        for (last in 1..254) {
+            val ip = "$prefix.$last"
+            subnetExecutor.execute {
+                try {
+                    val name = fetchRokuName(ip, 300)
+                    if (name != null) {
+                        addFoundDevice(RokuDevice(name, ip))
+                        runOnUiThread {
+                            scanStatusText.text =
+                                "Found ${foundDevices.size} Roku(s) — tap one to connect."
+                        }
+                    }
+                } catch (ignored: Exception) {
+                } finally {
+                    if (remaining.decrementAndGet() == 0) {
+                        scanning = false
+                        runOnUiThread {
+                            scanStatusText.text = if (foundDevices.isEmpty()) {
+                                "No Rokus found on this network — check the TV is on " +
+                                    "and on the same Wi-Fi, or enter the IP below."
+                            } else {
+                                "Network scan finished — found " +
+                                    "${foundDevices.size} Roku(s). Tap one to connect."
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
