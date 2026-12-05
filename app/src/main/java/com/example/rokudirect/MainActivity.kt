@@ -231,12 +231,15 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.volUpButton, "VolumeUp")
         bindKey(R.id.volDownButton, "VolumeDown")
         bindKey(R.id.muteButton, "VolumeMute")
+        // v3.1: the two physical-remote buttons that were missing.
+        bindKey(R.id.optionsButton, "Info")
+        bindKey(R.id.replayButton, "InstantReplay")
 
         findViewById<Button>(R.id.netflixButton).setOnClickListener { launchApp(12) }
         findViewById<Button>(R.id.disneyButton).setOnClickListener { launchApp(291097) }
         findViewById<Button>(R.id.youtubeButton).setOnClickListener { launchApp(837) }
         findViewById<Button>(R.id.paramountButton).setOnClickListener { launchApp(31440) }
-        findViewById<Button>(R.id.searchButton).setOnClickListener { sendKey("Search") }
+        findViewById<Button>(R.id.searchButton).setOnClickListener { openSearch() }
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
@@ -255,6 +258,10 @@ class MainActivity : AppCompatActivity() {
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
         findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
+        // v3.1: headphones button — checks whether this TV supports
+        // private listening. It cannot stream audio yet (see
+        // checkPrivateListening below); the status says so honestly.
+        findViewById<Button>(R.id.privateListeningButton).setOnClickListener { checkPrivateListening() }
         // v3.0: the keyboard button is now a toggle — tap again to
         // hide the typing box and put the phone keyboard away.
         findViewById<Button>(R.id.keyboardIconButton).setOnClickListener {
@@ -677,6 +684,62 @@ class MainActivity : AppCompatActivity() {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/keypress/$key", ip)
+    }
+
+    // v3.1: the TV ignores the Search key while inside an app — it
+    // only works from the home screen. Go Home first, wait, then
+    // Search, so the button works from anywhere.
+    private fun openSearch() {
+        executor.execute {
+            val ip = targetIp ?: ipField.text?.toString()?.trim()
+            if (ip.isNullOrEmpty()) {
+                runOnUiThread { toast("No TV IP yet — enter it above.") }
+                return@execute
+            }
+            postCode("/keypress/Home", ip)
+            Thread.sleep(800)
+            postCode("/keypress/Search", ip)
+            runOnUiThread { setStatus("Search opened — type with the keyboard button.") }
+        }
+    }
+
+    // v3.1: private listening — HONESTY CHECK ONLY, no audio is
+    // streamed. Roku does not publish the private-listening audio
+    // protocol (it is not part of ECP on port 8060): the official
+    // Roku app uses a private encrypted Wi-Fi audio tunnel, and the
+    // only open-source implementation (RoMote) does it through a
+    // separate closed companion audio app, not in the remote app
+    // itself. So this button just asks the TV whether it supports
+    // private listening at all, and says plainly what that means.
+    private fun checkPrivateListening() {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        setStatus("Checking if this TV supports private listening…")
+        executor.execute {
+            val supported: Boolean? = try {
+                val conn = URL("http://$ip:8060/query/device-info")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                if (conn.responseCode != 200) null
+                else {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    when {
+                        body.contains("<supports-private-listening>true</supports-private-listening>") -> true
+                        body.contains("<supports-private-listening>false</supports-private-listening>") -> false
+                        else -> null
+                    }
+                }
+            } catch (e: Exception) { null }
+            runOnUiThread {
+                setStatus(when (supported) {
+                    true -> "This TV supports private listening, but Roku doesn't publish how the audio stream works, so this app can't do it yet — use the official Roku app for headphone mode."
+                    false -> "This TV doesn't support private listening."
+                    else -> "Couldn't check private listening — is the TV on and connected?"
+                })
+            }
+        }
     }
     // ---- v2.0 Keyboard / Voice -----------------------------------------
     // Touchpad removed in v2.0 (no real use for it). The keyboard sends
