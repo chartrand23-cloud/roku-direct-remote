@@ -12,6 +12,7 @@
     <color name="netflix_red">#E50914</color>
     <color name="prime_blue">#00A8E1</color>
     <color name="success_green">#2ECC71</color>
+    <color name="accent_teal">#1DB9A0</color>
     <color name="button_dark">#2E2838</color>
     <color name="divider">#2A2531</color>
     <color name="touchpad_bg">#17131D</color>
