@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Rewind: bar on the left, two left-pointing triangles. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2.5,5h2.5v14H2.5z M21,5 L13,12 L21,19 z M13,5 L6,12 L13,19 z" />
+</vector>
