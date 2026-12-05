@@ -480,7 +480,7 @@ class MainActivity : AppCompatActivity() {
             for (device in foundDevices) {
                 val b = Button(this@MainActivity).apply {
                     text = "${device.name} — ${device.ip}"
-                    textAllCaps = false
+                    isAllCaps = false
                     setTextColor(ContextCompat.getColor(
                         this@MainActivity, R.color.text_primary))
                     textSize = 15f
