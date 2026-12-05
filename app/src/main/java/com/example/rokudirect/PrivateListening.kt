@@ -145,6 +145,34 @@ import kotlin.random.Random
 //      challenge). The RTCP Receiver Report now uses SSRC 0,
 //      like RPListening's verified-working packets.
 //
+//  10. v3.10: v3.9's test proved the plumbing is exact — 363
+//      frames decoded, 696960 bytes written (363 x 1920, exactly
+//      one 10 ms stereo 48 kHz frame each), decoder output and
+//      track both 48000 Hz/2ch — yet the user hears only static,
+//      and the TV stopped sending RTP after 364 packets (~3.6 s).
+//      So the static is in the PCM CONTENT, not the plumbing:
+//      the fault is upstream, in what is fed to the decoder.
+//      Audit findings: (a) the RTP payload slice is correct for
+//      standard headers (12 + 4*CSRC + extension words), and
+//      code-0 single-frame packets — the only kind this TV
+//      sends — pass through splitOpusFrames byte-identical;
+//      (b) the Receiver Report did NOT match RPListening's
+//      verified-working hardcoded bytes (ours filled in the TV's
+//      SSRC and the highest sequence number; RPListening sends
+//      all zeros after the 4-byte header) and was also sent to
+//      the TV's RTP source port as well as 5150 — v3.10 sends
+//      RPListening's exact 32 bytes to 5150 only; (c) the RR
+//      was only sent from the packet path, so the keep-alive
+//      died the moment RTP paused — v3.10 sends it on a 5 s
+//      timer even with no RTP; (d) the stall message claimed
+//      "RTP still arriving" when RTP had in fact stopped —
+//      v3.10 says which it is, with the last packet number and
+//      how long ago it arrived; (e) new PCM sanity diagnostic
+//      (peak level, exact-zero fraction) and first-packet RTP
+//      header bytes in the failure status, so the next test says
+//      whether the decoder outputs noise, silence or real audio,
+//      and whether the slice starts at the right byte.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -476,7 +504,9 @@ class PrivateListeningSession(
     private var lastRrAt = 0L
     private var lastSeq = 0
     private var tvSsrc = 0
-    private var lastRtpSender: Pair<InetAddress, Int>? = null
+    // v3.10: lastRtpSender is gone — Receiver Reports go to the
+    // TV's RTCP port (5150) only, never back to the RTP source
+    // port (see sendReceiverReport).
 
     // v3.6 diagnostics + NCLI-first handshake state.
     private var udpRtcp: DatagramSocket? = null
@@ -536,6 +566,17 @@ class PrivateListeningSession(
     @Volatile private var tocFrameCode = -1
     @Volatile private var tocValid = false
     private var payloadInspected = false
+
+    // v3.10 PCM sanity + first-packet RTP header (see file
+    // header): peak sample level and exact-zero fraction say
+    // whether the decoder outputs noise, silence or real audio;
+    // the first packet's RTP header bytes say whether the
+    // payload slice starts at the right byte.
+    @Volatile private var pcmPeak = 0
+    @Volatile private var pcmSamples = 0L
+    @Volatile private var pcmZeroSamples = 0L
+    @Volatile private var firstRtpHeaderHex = ""
+    @Volatile private var firstHeaderLen = 0
 
     fun start() {
         if (running) return
@@ -741,7 +782,7 @@ class PrivateListeningSession(
                 val werr = if (lastWriteError.isNotEmpty()) " ($lastWriteError)" else ""
                 "$rtpPackets packets arrived, $outputBuffers frames decoded, 0 bytes written to earphones$werr"
             }
-            else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written"
+            else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written; ${pcmStatsText()}${rtpHeaderText()}"
         }
         return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}). " +
             "Try playing a show first, then tap the headphones button."
@@ -773,8 +814,14 @@ class PrivateListeningSession(
         val wsNote = if (lastWsNotify.isNotEmpty()) ", TV said: $lastWsNotify" else ""
         val outFmt = if (decoderOutputRate > 0) "${decoderOutputRate} Hz/${decoderOutputChannels}ch" else "unknown"
         val trkFmt = if (trackRate > 0) "${trackRate} Hz/${trackChannels}ch" else "unknown"
+        // v3.10: last-RTP age, PCM sanity and the first packet's
+        // RTP header — they say whether the TV stopped sending,
+        // whether the decoder outputs noise, and whether the
+        // payload slice starts at the right byte.
+        val rtpAgo = (System.currentTimeMillis() - lastRtpAt) / 1000
         return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
             "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$err$werr; " +
+            "${pcmStatsText()}; last RTP ${rtpAgo}s ago${rtpHeaderText()}; " +
             "TV NCLI: $ncli$xdly$wsNote). Tap the headphones button to try again."
     }
 
@@ -791,7 +838,17 @@ class PrivateListeningSession(
             return true
         }
         if (now - lastPcmAt > PLAYBACK_STALL_MS) {
-            fail(playbackStallFailure("audio stopped playing — RTP still arriving but no sound reached the earphones for 10 s"))
+            // v3.10: say which it is — RTP gone quiet (the TV
+            // stopped sending) is a different fault from RTP
+            // flowing while the decoder/track wedged. Never claim
+            // "RTP still arriving" unless a packet arrived within
+            // the last few seconds.
+            val rtpSilentMs = now - lastRtpAt
+            if (rtpSilentMs > 3000) {
+                fail(playbackStallFailure("no RTP from the TV for ${rtpSilentMs / 1000} s (last packet #$rtpPackets)"))
+            } else {
+                fail(playbackStallFailure("audio stopped playing — RTP still arriving but no sound reached the earphones for 10 s"))
+            }
             return true
         }
         return false
@@ -811,6 +868,25 @@ class PrivateListeningSession(
             "payload len $firstPayloadLen bytes (min $minPayloadLen, max $maxPayloadLen)"
         }
         return "first audio bytes: $firstPayloadHex, TOC config $tocConfig, stereo ${if (tocStereo) 1 else 0}, frames/code $tocFrameCode, $lenStats — $validity"
+    }
+
+    // v3.10: PCM sanity summary for the failure status — peak
+    // sample level (of 32767) and the fraction of samples that
+    // are exactly zero. Clean speech/music has a high peak and
+    // few exact zeros; pure noise has a high peak and almost no
+    // zeros; silence has a peak near 0.
+    private fun pcmStatsText(): String {
+        if (pcmSamples == 0L) return "no PCM samples"
+        val zeroPct = pcmZeroSamples * 100 / pcmSamples
+        return "PCM peak $pcmPeak/32767, zero samples $zeroPct%"
+    }
+
+    // v3.10: first packet's RTP header bytes + computed header
+    // length, for the failure status — byte-level evidence for
+    // whether the payload slice starts at the right byte.
+    private fun rtpHeaderText(): String {
+        if (firstRtpHeaderHex.isEmpty()) return ""
+        return "; RTP hdr: $firstRtpHeaderHex (headerLen $firstHeaderLen)"
     }
 
     // v3.8: inspect one RTP payload (the first one, plus length
@@ -1047,23 +1123,22 @@ class PrivateListeningSession(
         }
     }
 
-    // RTCP Receiver Report (RFC 3550): V=2, RC=1, PT=201, SSRC 0
-    // (like RPListening's verified-working hardcoded RR), one
-    // report block for the TV's stream.
+    // RTCP Receiver Report (RFC 3550), exactly RPListening's
+    // verified-working hardcoded bytes: V=2, RC=1, PT=201,
+    // length 7, then 28 zero bytes (32 bytes total). v3.10: the
+    // earlier version filled in the TV's SSRC and the highest
+    // sequence number here, and the TV stopped sending RTP after
+    // ~3.6 s — RPListening sends all zeros and works, so match
+    // its packet byte-for-byte instead of the RFC's fuller form.
     private fun buildReceiverReport(): ByteArray {
         val pkt = ByteArray(32)
         pkt[0] = 0x81.toByte()
         pkt[1] = 201.toByte()
         pkt[2] = 0
         pkt[3] = 7 // length: 32 bytes = 8 words - 1
-        putInt(pkt, 4, 0) // sender SSRC 0, like RPListening
-        putInt(pkt, 8, tvSsrc)
-        // fraction lost, cumulative lost: 0
-        putInt(pkt, 12, 0)
-        putInt(pkt, 16, lastSeq and 0xFFFF) // extended highest seq received
-        putInt(pkt, 20, 0) // interarrival jitter
-        putInt(pkt, 24, 0) // last SR timestamp
-        putInt(pkt, 28, 0) // delay since last SR
+        // Bytes 4..31 are all zero (sender SSRC 0, report block
+        // SSRC 0, loss/jitter/SR fields 0) — exactly as
+        // RPListening sends it.
         return pkt
     }
 
@@ -1078,23 +1153,13 @@ class PrivateListeningSession(
         }
     }
 
-    // Receiver Report, sent to the address the RTP is coming from
-    // and to the observed RTCP port.
+    // Receiver Report to the TV's RTCP port (5150) only.
+    // v3.10: the earlier version also sent a copy to the
+    // address:port the RTP came from — that is the TV's RTP
+    // source port, not an RTCP listener. RPListening sends to
+    // 5150 only, and the TV demonstrably listens there.
     private fun sendReceiverReport() {
-        val s = udp ?: return
-        val pkt = buildReceiverReport()
-        val targets = mutableListOf<Pair<InetAddress, Int>>()
-        lastRtpSender?.let { targets.add(it) }
-        try {
-            targets.add(InetAddress.getByName(tvIp) to RTCP_PORT)
-        } catch (e: Exception) {
-        }
-        for ((addr, port) in targets.distinct()) {
-            try {
-                s.send(DatagramPacket(pkt, pkt.size, addr, port))
-            } catch (e: Exception) {
-            }
-        }
+        sendReceiverReportTo5150()
     }
 
     // --- RTP receive + Opus decode + playback -------------------------------
@@ -1256,6 +1321,17 @@ class PrivateListeningSession(
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
                 checkHandshakeDue()
+                // v3.10: Receiver Reports are the keep-alive —
+                // send them on a timer even when no RTP arrives.
+                // Before, the RR only went out from the packet
+                // path, so the moment RTP paused the keep-alive
+                // died exactly when it was needed most, and the
+                // TV could take the stream as abandoned.
+                val nowRr = System.currentTimeMillis()
+                if (handshakeSent && rtpPackets > 0 && nowRr - lastRrAt > RR_INTERVAL_MS) {
+                    sendReceiverReport()
+                    lastRrAt = nowRr
+                }
                 // v3.9: a dead control connection or a stalled
                 // stream must be reported now, not after 60 s of
                 // a stale "Private listening on" status.
@@ -1286,10 +1362,7 @@ class PrivateListeningSession(
             val pt = b1 and 0x7F
             if (pt != PAYLOAD_TYPE_OPUS) {
                 // Not RTP audio (sender reports, or NCLI/XDLY if
-                // the TV sends any). Not decoded — just remember
-                // the sender so Receiver Reports go back to the
-                // right place.
-                lastRtpSender = packet.address to packet.port
+                // the TV sends any). Not decoded.
                 continue
             }
             // v3.7: strip RTP padding (P bit) — trailing padding
@@ -1299,7 +1372,6 @@ class PrivateListeningSession(
                 val pad = buf[len - 1].toInt() and 0xFF
                 if (pad in 1 until len) len -= pad
             }
-            lastRtpSender = packet.address to packet.port
             lastRtpAt = System.currentTimeMillis()
             rtpPackets++
             val csrcCount = b0 and 0x0F
@@ -1310,6 +1382,17 @@ class PrivateListeningSession(
                 headerLen += 4 + 4 * extWords
             }
             if (headerLen >= len) continue
+            // v3.10: record the first packet's RTP header bytes
+            // and computed header length — the failure status
+            // reports them, so the payload slice (payload starts
+            // at headerLen) can be checked byte-for-byte.
+            if (rtpPackets == 1) {
+                firstHeaderLen = headerLen
+                val hn = minOf(12, len)
+                firstRtpHeaderHex = buf.copyOfRange(0, hn).joinToString(" ") {
+                    "%02X".format(it.toInt() and 0xFF)
+                }
+            }
             lastSeq = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
             val ts = ((buf[4].toInt() and 0xFF).toLong() shl 24) or
                 ((buf[5].toInt() and 0xFF).toLong() shl 16) or
@@ -1389,6 +1472,12 @@ class PrivateListeningSession(
         if (payload.size < 2) return listOf(payload)
         val toc = payload[0]
         return when (toc.toInt() and 0x03) {
+            // v3.10: code 0 (single frame — the only code this TV
+            // sends) passes the payload through BYTE-IDENTICAL:
+            // the same ByteArray object, no byte added, dropped
+            // or re-prefixed. Verified by inspection of this
+            // path: the v3.7 splitting cannot be the corruption
+            // source for this stream.
             0 -> listOf(payload)
             1 -> {
                 // Two frames, equal size.
@@ -1585,6 +1674,23 @@ class PrivateListeningSession(
                         outBuf.position(info.offset)
                         outBuf.limit(info.offset + info.size)
                         outBuf.get(bytes)
+                        // v3.10: PCM sanity — peak level and
+                        // exact-zero fraction over the whole
+                        // session. Clean speech/music: high peak,
+                        // few exact zeros. Pure noise: high peak,
+                        // almost no zeros. Silence: peak ~0.
+                        // Reported in the failure status, so the
+                        // next test says whether the decoder
+                        // outputs noise, silence or real audio.
+                        var i = 0
+                        while (i + 1 < bytes.size) {
+                            val s = (bytes[i].toInt() and 0xFF) or (bytes[i + 1].toInt() shl 8)
+                            val mag = if (s == -32768) 32768 else if (s < 0) -s else s
+                            if (mag > pcmPeak) pcmPeak = mag
+                            pcmSamples++
+                            if (s == 0) pcmZeroSamples++
+                            i += 2
+                        }
                         val written = track?.write(bytes, 0, bytes.size) ?: -1
                         if (written > 0) {
                             pcmBytesWritten += written
