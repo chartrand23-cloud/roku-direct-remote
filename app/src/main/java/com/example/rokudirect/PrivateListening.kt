@@ -184,6 +184,32 @@ import kotlin.random.Random
 //      SSRC 0) is parsed correctly by the code — those are the
 //      TV's stream-start values, not an error.
 //
+//  12. v3.12: v3.11's test proved the fault moved — the PCM is
+//      smooth, clean audio, NOT noise: mean step 8% of peak
+//      (smooth real audio is a few %; noise / byte-swapped
+//      audio is tens of %), and the decoder does not report
+//      KEY_PCM_ENCODING ("PCM?"), so the float conversion never
+//      triggered — and the mean step proves it was not needed.
+//      The fault is downstream, in DELIVERY: the TV sends 10 ms
+//      Opus frames = 100 packets/s, but every version processed
+//      only ~30-45/s over wall-clock time (v3.11: 436 packets
+//      in ~14 s). The receive loop was too slow: drainOutput()
+//      blocked up to 10 ms per packet on dequeueOutputBuffer's
+//      timeout, dequeueInputBuffer() up to another 10 ms, and
+//      AudioTrack.write() blocks when the track buffer is full —
+//      so the loop fell behind real-time, the UDP socket buffer
+//      (never enlarged) overflowed, and the OS dropped most
+//      packets before the app read them: the user's "missing
+//      pieces" (and the AudioTrack starving between bursts).
+//      v3.12 never blocks the loop on the decoder or the track:
+//      non-blocking drain (timeout 0, output picked up on the
+//      next pass), non-blocking input with a bounded pending-
+//      frame queue (8 frames), non-blocking AudioTrack writes
+//      with a bounded PCM FIFO (~1 s), and a 1 MB UDP receive
+//      buffer. RTP sequence tracking (first/highest/received /
+//      lost % / packets-per-second) in the failure status proves
+//      loss vs the TV actually stopping.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -472,10 +498,22 @@ class PrivateListeningSession(
         private const val PLAYBACK_STALL_MS = 10_000L
         private const val RR_INTERVAL_MS = 5_000L
         // v3.9: packets each decoder config gets to prove itself
-        // before the chain moves on (200 packets ≈ 4.5 s at the
-        // ~45 packets/s the TV sends; 4 configs ≈ 18 s, inside
-        // the 60 s watchdog).
+        // before the chain moves on (200 packets ≈ 2 s at the
+        // 100 packets/s the TV sends; 4 configs ≈ 8 s, inside
+        // the 60 s watchdog). v3.12: earlier versions processed
+        // only ~30-45 packets/s because the receive loop blocked
+        // on the decoder — fixed in v3.12, so trials are ~2 s
+        // each now.
         private const val DECODER_CONFIG_TRIAL_PACKETS = 200L
+        // v3.12: bounded queues between receive -> decode ->
+        // playback, so a slow stage never stalls the receive
+        // loop. 8 pending Opus frames ≈ 80 ms of audio; the PCM
+        // FIFO holds ~1 s (48 kHz stereo 16-bit = 192 KB/s).
+        // The UDP receive buffer is 1 MB (~5000+ packets) so
+        // bursts do not overflow it while the loop catches up.
+        private const val MAX_PENDING_FRAMES = 8
+        private const val MAX_QUEUED_PCM_BYTES = SAMPLE_RATE * 2 * 2
+        private const val UDP_RX_BUF_SIZE = 1024 * 1024
         // v3.9: trial order — config C is proven to decode on
         // this TV, so the chain starts there, then A, B, D.
         private val CONFIG_ORDER = intArrayOf(2, 0, 1, 3)
@@ -617,6 +655,24 @@ class PrivateListeningSession(
     private var lastRtpAddr: InetAddress? = null
     private var lastRtpPort = 0
 
+    // v3.12: receive-loop throughput (see file header, item
+    // 12) — RTP sequence tracking (16-bit, wraps) + loop rate
+    // + queue-drop counts, for the loss diagnostic in the
+    // failure status. pendingFrames holds Opus frames the
+    // codec had no input buffer for; pcmQueue holds PCM the
+    // track could not take yet. Both are bounded and drop
+    // the oldest when full — reception never waits on them.
+    private var firstSeq: Int? = null
+    private var lastSeqRaw = -1
+    private var seqHighestExtended = 0L
+    private var firstRtpAtMs = 0L
+    @Volatile private var udpRxBufSize = 0
+    @Volatile private var framesDroppedPending = 0L
+    @Volatile private var pcmBytesDropped = 0L
+    private val pendingFrames = ArrayDeque<Pair<ByteArray, Long>>()
+    private val pcmQueue = ArrayDeque<Pair<ByteArray, Int>>()
+    private var pcmQueuedBytes = 0
+
     fun start() {
         if (running) return
         running = true
@@ -701,6 +757,16 @@ class PrivateListeningSession(
             try {
                 val s = if (p == 0) DatagramSocket() else DatagramSocket(p)
                 s.soTimeout = 1000
+                // v3.12: the TV sends 100 packets/s; the default
+                // UDP receive buffer overflows while the loop is
+                // a few ms behind, and the OS then drops packets
+                // before the app ever reads them. Ask for 1 MB
+                // (the OS may cap it) and record what we got.
+                try {
+                    s.receiveBufferSize = UDP_RX_BUF_SIZE
+                } catch (e: Exception) {
+                }
+                udpRxBufSize = s.receiveBufferSize
                 udp = s
                 return s.localPort
             } catch (e: Exception) {
@@ -847,7 +913,7 @@ class PrivateListeningSession(
             }
             else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written; decoder ${decoderFormatText()}; ${pcmStatsText()}${rtpHeaderText()}"
         }
-        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}; ${rtcpStatsText()}). " +
+        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}; ${rtcpStatsText()}; ${rtpLossText()}). " +
             "Try playing a show first, then tap the headphones button."
     }
 
@@ -890,7 +956,7 @@ class PrivateListeningSession(
         return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
             "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$rebuilds$err$werr; " +
             "${pcmStatsText()}; last RTP ${rtpAgo}s ago${rtpHeaderText()}; " +
-            "TV NCLI: $ncli$xdly$wsNote; ${rtcpStatsText()}). Tap the headphones button to try again."
+            "TV NCLI: $ncli$xdly$wsNote; ${rtcpStatsText()}; ${rtpLossText()}). Tap the headphones button to try again."
     }
 
     // v3.9: once audio was playing, a stream that goes quiet must
@@ -1007,6 +1073,29 @@ class PrivateListeningSession(
     private fun rtpHeaderText(): String {
         if (firstRtpHeaderHex.isEmpty()) return ""
         return "; RTP hdr: $firstRtpHeaderHex (headerLen $firstHeaderLen)"
+    }
+
+    // v3.12: RTP loss + loop rate. expected = highest extended
+    // sequence - first + 1; lost = expected - received. If the
+    // TV really stops, the highest sequence stays near the
+    // received count; if the loop is too slow, the highest runs
+    // far ahead — the socket buffer overflowed and the OS
+    // dropped the rest before the app ever read them.
+    private fun rtpLossText(): String {
+        val first = firstSeq ?: return "no RTP seq seen"
+        val expected = seqHighestExtended - first + 1
+        if (expected <= 0) return "no RTP seq seen"
+        val lost = (expected - rtpPackets).coerceAtLeast(0)
+        val pct = lost * 100 / expected
+        val spanMs = (lastRtpAt - firstRtpAtMs).coerceAtLeast(1L)
+        val rate = rtpPackets * 1000 / spanMs
+        val buf = if (udpRxBufSize > 0) ", UDP rx buf ${udpRxBufSize}B" else ""
+        val drops = if (framesDroppedPending > 0 || pcmBytesDropped > 0) {
+            ", dropped: $framesDroppedPending frames pending, $pcmBytesDropped PCM bytes"
+        } else {
+            ""
+        }
+        return "RTP seq $first..$seqHighestExtended, received $rtpPackets, lost ~$lost ($pct%), $rate pkts/s$buf$drops"
     }
 
     // v3.8: inspect one RTP payload (the first one, plus length
@@ -1520,6 +1609,12 @@ class PrivateListeningSession(
                     sendReceiverReport()
                     lastRrAt = nowRr
                 }
+                // v3.12: drain decoder output and flush queued
+                // PCM even when no RTP arrives — the non-blocking
+                // drain costs nothing when the decoder has
+                // nothing ready, and the track must not starve
+                // while the loop waits for packets.
+                drainOutput(0)
                 // v3.9: a dead control connection or a stalled
                 // stream must be reported now, not after 60 s of
                 // a stale "Private listening on" status.
@@ -1587,6 +1682,23 @@ class PrivateListeningSession(
                 }
             }
             lastSeq = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
+            // v3.12: RTP sequence tracking (16-bit, wraps) — the
+            // loss diagnostic. delta 1..32767 advances the
+            // high-water mark; 0 is a duplicate; > 32767 is a
+            // late/out-of-order packet and does not advance it.
+            val seq = lastSeq
+            if (firstSeq == null) {
+                firstSeq = seq
+                lastSeqRaw = seq
+                seqHighestExtended = seq.toLong()
+                firstRtpAtMs = lastRtpAt
+            } else {
+                val delta = (seq - lastSeqRaw) and 0xFFFF
+                if (delta in 1..32767) {
+                    seqHighestExtended += delta
+                    lastSeqRaw = seq
+                }
+            }
             val ts = ((buf[4].toInt() and 0xFF).toLong() shl 24) or
                 ((buf[5].toInt() and 0xFF).toLong() shl 16) or
                 ((buf[6].toInt() and 0xFF).toLong() shl 8) or
@@ -1796,37 +1908,73 @@ class PrivateListeningSession(
         } else {
             20_000L
         }
+        // v3.12: retry frames stalled by a full codec input
+        // queue before the new payload's frames — order
+        // preserved, and a frame is only dropped when the
+        // bounded queue (8 frames ≈ 80 ms) overflows.
+        while (pendingFrames.isNotEmpty()) {
+            val (f, p) = pendingFrames.first()
+            if (!queueFrame(c, f, p)) break
+            pendingFrames.removeFirst()
+        }
         var ptsUs = basePtsUs
         for (frame in frames) {
-            try {
-                val inIndex = c.dequeueInputBuffer(10_000)
-                if (inIndex < 0) {
-                    // No input buffer free — the codec is not
-                    // consuming. Count it instead of dropping
-                    // the frame silently.
-                    inputStarved++
-                    continue
+            if (!queueFrame(c, frame, ptsUs)) {
+                pendingFrames.addLast(frame to ptsUs)
+                if (pendingFrames.size > MAX_PENDING_FRAMES) {
+                    pendingFrames.removeFirst()
+                    framesDroppedPending++
                 }
-                val inBuf = c.getInputBuffer(inIndex)
-                if (inBuf == null) {
-                    inputStarved++
-                    continue
-                }
-                inBuf.clear()
-                if (frame.size > inBuf.remaining()) {
-                    framesDroppedOversize++
-                    continue
-                }
-                inBuf.put(frame)
-                c.queueInputBuffer(inIndex, 0, frame.size, ptsUs, 0)
-                packetsFedToDecoder++
-            } catch (e: Exception) {
-                lastDecoderError = e.message ?: e.javaClass.simpleName
-                return false
             }
             ptsUs += frameUs
         }
-        return drainOutput(10_000) > 0
+        // v3.12: non-blocking drain — the decoder's output is
+        // picked up on the next packet's pass (≤10 ms later),
+        // so the receive loop never waits on the decoder. (The
+        // old 10 ms timeout fired on EVERY packet: after
+        // processing any ready output, dequeueOutputBuffer
+        // waited out the full 10 ms before returning — so each
+        // iteration cost ≥10 ms against a 10 ms budget, and the
+        // loop could only sustain ~30-45 packets/s of the
+        // 100/s the TV sends.)
+        return drainOutput(0) > 0
+    }
+
+    // v3.12: queue one Opus frame into the decoder WITHOUT
+    // blocking. Returns false when no input buffer is free
+    // right now (the caller retries the frame on the next
+    // pass); oversize frames are dropped and counted, never
+    // retried. A codec error is recorded (never swallowed)
+    // and counts as consumed, so a dead codec does not spin
+    // retrying the same frame forever.
+    private fun queueFrame(c: MediaCodec, frame: ByteArray, ptsUs: Long): Boolean {
+        return try {
+            val inIndex = c.dequeueInputBuffer(0)
+            if (inIndex < 0) {
+                inputStarved++
+                false
+            } else {
+                val inBuf = c.getInputBuffer(inIndex)
+                if (inBuf == null) {
+                    inputStarved++
+                    false
+                } else {
+                    inBuf.clear()
+                    if (frame.size > inBuf.remaining()) {
+                        framesDroppedOversize++
+                        true
+                    } else {
+                        inBuf.put(frame)
+                        c.queueInputBuffer(inIndex, 0, frame.size, ptsUs, 0)
+                        packetsFedToDecoder++
+                        true
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            lastDecoderError = e.message ?: e.javaClass.simpleName
+            true
+        }
     }
 
     // Drain decoded PCM to the AudioTrack. Returns the number of
@@ -1835,7 +1983,10 @@ class PrivateListeningSession(
     // diagnostic status.
     private fun drainOutput(timeoutUs: Long): Int {
         val c = codec ?: return 0
-        var bytesWritten = 0
+        // v3.12: flush PCM queued by earlier non-blocking
+        // writes first — and count it: bytes that reached the
+        // track are audible sound, even when they were queued.
+        var bytesWritten = flushPendingPcm()
         val info = MediaCodec.BufferInfo()
         while (true) {
             val outIndex = try {
@@ -1940,22 +2091,13 @@ class PrivateListeningSession(
                             pcmPrevValid = true
                             i += 2
                         }
-                        // v3.11: write ALL of the frame's bytes —
-                        // a short write used to drop the rest of
-                        // the frame silently. Loop until done, or
-                        // until the track reports an error.
-                        var off = 0
-                        var totalWritten = 0
-                        while (off < bytes.size) {
-                            val w = track?.write(bytes, off, bytes.size - off) ?: -1
-                            if (w <= 0) {
-                                writeErrors++
-                                lastWriteError = "AudioTrack.write returned $w"
-                                break
-                            }
-                            off += w
-                            totalWritten += w
-                        }
+                        // v3.12: non-blocking write — the receive
+                        // loop must never stall on playback (see
+                        // writePcmNonBlocking). A remainder waits
+                        // in a bounded FIFO and is retried on the
+                        // next pass, so reception never waits on
+                        // the track.
+                        val totalWritten = writePcmNonBlocking(bytes)
                         if (totalWritten > 0) {
                             pcmBytesWritten += totalWritten
                             bytesWritten += totalWritten
@@ -1974,6 +2116,86 @@ class PrivateListeningSession(
                 else -> return bytesWritten
             }
         }
+    }
+
+    // v3.12: write PCM to the AudioTrack WITHOUT blocking the
+    // receive loop. AudioTrack.write in blocking mode stalls
+    // the loop whenever the track buffer is full — and a
+    // stalled loop stops receiving RTP, which is exactly the
+    // "missing pieces" the user hears. Non-blocking writes
+    // return what fits; the remainder waits in a small FIFO
+    // (bounded at ~1 s of audio; oldest bytes are dropped and
+    // counted when it overflows) and is retried on the next
+    // pass, so reception never waits on playback.
+    private fun writePcmNonBlocking(bytes: ByteArray): Int {
+        var total = flushPendingPcm()
+        if (pcmQueue.isNotEmpty()) {
+            // Track still busy — the new frame waits its turn
+            // behind the queued audio (order preserved).
+            pcmQueue.addLast(bytes to 0)
+            pcmQueuedBytes += bytes.size
+        } else {
+            val w = writeToTrack(bytes, 0, bytes.size)
+            if (w > 0) total += w
+            if (w < bytes.size) {
+                val rem = bytes.copyOfRange(maxOf(w, 0), bytes.size)
+                if (rem.isNotEmpty()) {
+                    pcmQueue.addLast(rem to 0)
+                    pcmQueuedBytes += rem.size
+                }
+            }
+        }
+        // Bound the queue at ~1 s of audio; drop the oldest.
+        while (pcmQueuedBytes > MAX_QUEUED_PCM_BYTES && pcmQueue.isNotEmpty()) {
+            val (chunk, off) = pcmQueue.removeFirst()
+            val drop = chunk.size - off
+            pcmQueuedBytes -= drop
+            pcmBytesDropped += drop
+        }
+        return total
+    }
+
+    // Flush PCM queued by earlier non-blocking writes, oldest
+    // first. Returns the bytes that actually reached the track.
+    // A 0 return means the track buffer is full right now (not
+    // an error); a negative return is a track error, recorded
+    // in writeToTrack.
+    private fun flushPendingPcm(): Int {
+        var total = 0
+        while (pcmQueue.isNotEmpty()) {
+            val (chunk, off) = pcmQueue.first()
+            val w = writeToTrack(chunk, off, chunk.size - off)
+            if (w <= 0) break
+            total += w
+            pcmQueuedBytes -= w
+            if (off + w >= chunk.size) {
+                pcmQueue.removeFirst()
+            } else {
+                pcmQueue.removeFirst()
+                pcmQueue.addFirst(chunk to (off + w))
+                break
+            }
+        }
+        return total
+    }
+
+    // One non-blocking AudioTrack write. Returns bytes written
+    // (0 = track buffer full right now, not an error), or -1 on
+    // a track error (recorded once here, never swallowed).
+    private fun writeToTrack(buf: ByteArray, off: Int, len: Int): Int {
+        val t = track ?: return -1
+        val w = try {
+            t.write(buf, off, len, AudioTrack.WRITE_NON_BLOCKING)
+        } catch (e: Exception) {
+            writeErrors++
+            lastWriteError = e.message ?: e.javaClass.simpleName
+            return -1
+        }
+        if (w < 0) {
+            writeErrors++
+            lastWriteError = "AudioTrack.write returned $w"
+        }
+        return w
     }
 
     private fun cleanup() {
