@@ -107,6 +107,44 @@ import kotlin.random.Random
 //      each config 200 packets to prove itself. The watchdog is
 //      60 s so all four configs get a fair trial.
 //
+//   9. v3.9: config C DOES decode — v3.8's test reached "Private
+//      listening on (decoder config C)" — but the user heard only
+//      ~1 s of scrambled audio, then the TV took the audio back,
+//      while the status stayed stuck on "on". Defects found by
+//      reading the playback path line by line:
+//      (a) drainOutput ignored BufferInfo.offset when copying
+//      PCM — the classic MediaCodec scrambling bug: reading from
+//      position 0 of a buffer whose data starts at offset > 0
+//      shifts every frame by stale bytes.
+//      (b) The AudioTrack was built on assumed 48 kHz stereo
+//      and only re-synced on INFO_OUTPUT_FORMAT_CHANGED (channels
+//      only, never the sample rate, never on the first output
+//      buffer). Mono PCM into a stereo track sounds scrambled.
+//      v3.9 syncs the track to the decoder's REPORTED output
+//      format (rate + channels) on the first output buffer and
+//      on every format change.
+//      (c) splitOpusFrames fed code-3 packets (arbitrary frame
+//      count) whole — TOC + count + size bytes as "frame data" —
+//      and code-2 only handled the 1-byte length form. v3.9
+//      parses code 3 and the 2-byte extended length form
+//      (RFC 7587 §4.2 / RFC 6716 §3.2.1).
+//      (d) Presentation timestamps used the raw random 32-bit
+//      RTP timestamp (up to ~10^13 us). v3.9 uses timestamps
+//      relative to the first packet, with 32-bit wrap handling.
+//      (e) The decoder-config chain now starts at C (proven on
+//      this TV), then A, B, D.
+//      (f) A dead session could never clear the "on" status:
+//      the silence watchdog only ran on a socket timeout and
+//      took 60 s, nothing watched for "RTP flowing but no PCM
+//      written", and nobody watched the WebSocket. v3.9 adds a
+//      playback-stall watchdog (30 s of RTP silence, or 10 s
+//      with no PCM written, once audio was playing) that fails
+//      with the full stage counts, and a WebSocket health check
+//      that fails honestly if the TV closes the control
+//      connection (and re-authenticates if the TV sends a fresh
+//      challenge). The RTCP Receiver Report now uses SSRC 0,
+//      like RPListening's verified-working packets.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -180,6 +218,15 @@ internal class EcpWebSocket(private val host: String, private val port: Int = 80
         } catch (e: InterruptedException) {
             null
         }
+    }
+
+    // v3.9: true while the reader thread is alive and the socket
+    // is open — the session checks this while streaming, so a TV
+    // that closes the control connection is reported instead of
+    // leaving a stale "Private listening on" status.
+    fun isAlive(): Boolean {
+        val s = socket
+        return readerRunning && s != null && s.isConnected && !s.isClosed
     }
 
     fun close() {
@@ -378,13 +425,21 @@ class PrivateListeningSession(
         // digit v -> hex digit for (24 - v) & 15). Used raw.
         private const val AUTH_KEY = "F3A278B8-1C6F-44A9-9D89-F1979CA4C6F1"
         private const val NO_AUDIO_TIMEOUT_MS = 60_000L
-        private const val SILENCE_TIMEOUT_MS = 60_000L
+        // v3.9: once audio was playing, the TV taking it back
+        // (RTP silence) must be reported in 30 s, not 60 — and
+        // RTP flowing with no PCM written for 10 s means the
+        // decode/playback path has wedged.
+        private const val SILENCE_TIMEOUT_MS = 30_000L
+        private const val PLAYBACK_STALL_MS = 10_000L
         private const val RR_INTERVAL_MS = 5_000L
-        // v3.8: packets each decoder config gets to prove itself
+        // v3.9: packets each decoder config gets to prove itself
         // before the chain moves on (200 packets ≈ 4.5 s at the
         // ~45 packets/s the TV sends; 4 configs ≈ 18 s, inside
         // the 60 s watchdog).
         private const val DECODER_CONFIG_TRIAL_PACKETS = 200L
+        // v3.9: trial order — config C is proven to decode on
+        // this TV, so the chain starts there, then A, B, D.
+        private val CONFIG_ORDER = intArrayOf(2, 0, 1, 3)
     }
 
     @Volatile var running = false
@@ -396,6 +451,25 @@ class PrivateListeningSession(
     private var codec: MediaCodec? = null
     private var track: AudioTrack? = null
     private var currentChannels = 2
+    private var currentRate = SAMPLE_RATE
+    // v3.9: the decoder's REPORTED output format and the track's
+    // actual parameters — a mismatch here is scrambled audio, so
+    // both are recorded for the status.
+    @Volatile private var decoderOutputRate = 0
+    @Volatile private var decoderOutputChannels = 0
+    @Volatile private var trackRate = 0
+    @Volatile private var trackChannels = 0
+    // v3.9: set when the first PCM bytes actually reach the
+    // AudioTrack; the stall watchdog keys off this.
+    @Volatile private var gotAudio = false
+    @Volatile private var lastPcmAt = 0L
+    // v3.9: last WebSocket notify from the TV (if any), for the
+    // failure text when the TV ends the session.
+    @Volatile private var lastWsNotify = ""
+    // v3.9: first RTP timestamp, so presentation timestamps are
+    // relative to stream start instead of the raw random 32-bit
+    // RTP timestamp.
+    private var firstRtpTs: Long? = null
     private var rtpPort = 0
     private var waitStartMs = 0L
     private var lastRtpAt = 0L
@@ -403,7 +477,6 @@ class PrivateListeningSession(
     private var lastSeq = 0
     private var tvSsrc = 0
     private var lastRtpSender: Pair<InetAddress, Int>? = null
-    private val mySsrc: Int = Random.nextInt()
 
     // v3.6 diagnostics + NCLI-first handshake state.
     private var udpRtcp: DatagramSocket? = null
@@ -441,8 +514,13 @@ class PrivateListeningSession(
     // 3 = D: no csd buffers at all. packetsAtConfigStart is the
     // rtpPackets count when the current config started, so each
     // config gets DECODER_CONFIG_TRIAL_PACKETS packets to prove
-    // itself before the chain moves on.
-    @Volatile private var decoderConfigIndex = 0
+    // itself before the chain moves on. v3.9: the chain starts
+    // at C (CONFIG_ORDER[0]) — proven to decode on this TV —
+    // then A, B, D; configsTriedList records the trial order
+    // for the failure status.
+    @Volatile private var decoderConfigIndex = CONFIG_ORDER[0]
+    private var configOrderPos = 0
+    private val configsTriedList = mutableListOf<Int>()
     private var packetsAtConfigStart = 0L
 
     // v3.8 first-payload inspection (see file header): the first
@@ -520,7 +598,11 @@ class PrivateListeningSession(
             waitStartMs = System.currentTimeMillis()
             lastRtpAt = waitStartMs
             receiveLoop()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // v3.9: catch Throwable, not just Exception — anything
+            // escaping the session thread must still update the
+            // status instead of leaving "Private listening on"
+            // showing after the audio died.
             if (running) {
                 fail("stopped unexpectedly (${e.message ?: e.javaClass.simpleName})")
             }
@@ -647,7 +729,8 @@ class PrivateListeningSession(
         val xdly = if (xdlyUs != null) ", XDLY ${xdlyUs!! / 1000} ms" else ""
         val accepted = if (saoAccepted) "TV accepted the request" else "TV didn't answer the request"
         val err = if (lastDecoderError.isNotEmpty()) ", last decoder error: $lastDecoderError" else ""
-        val configsTried = (0..decoderConfigIndex).joinToString(", ") { decoderConfigName(it) }
+        // v3.9: configs tried, in trial order (chain starts at C).
+        val configsTried = configsTriedList.joinToString(", ") { decoderConfigName(it) }
         val stage: String = when {
             rtpPackets == 0 -> "no packets arrived at all"
             packetsFedToDecoder == 0L ->
@@ -662,6 +745,56 @@ class PrivateListeningSession(
         }
         return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}). " +
             "Try playing a show first, then tap the headphones button."
+    }
+
+    // v3.9: the "on" status names the winning decoder config and
+    // the decoder's reported output format plus the first
+    // payload's TOC — so a garbled stream is diagnostic from
+    // the text alone.
+    private fun playingStatusText(): String {
+        val fmt = if (decoderOutputRate > 0) {
+            "${decoderOutputRate / 1000} kHz ${if (decoderOutputChannels == 1) "mono" else "stereo"}"
+        } else {
+            "48 kHz stereo"
+        }
+        val toc = if (payloadInspected) ", TOC config $tocConfig, frames/code $tocFrameCode" else ""
+        return "Private listening on — TV audio is playing on your phone (decoder config ${decoderConfigName(decoderConfigIndex)}; $fmt$toc)."
+    }
+
+    // v3.9: failure text for a stream that was playing and then
+    // died — RTP silence, a wedged decoder/track, or the TV
+    // closing the control connection. Names every stage, so the
+    // next test tells us exactly where it stopped.
+    private fun playbackStallFailure(reason: String): String {
+        val ncli = if (tvNcliSeen) "yes" else "no"
+        val xdly = if (xdlyUs != null) ", XDLY ${xdlyUs!! / 1000} ms" else ""
+        val err = if (lastDecoderError.isNotEmpty()) ", last decoder error: $lastDecoderError" else ""
+        val werr = if (lastWriteError.isNotEmpty()) ", last write error: $lastWriteError" else ""
+        val wsNote = if (lastWsNotify.isNotEmpty()) ", TV said: $lastWsNotify" else ""
+        val outFmt = if (decoderOutputRate > 0) "${decoderOutputRate} Hz/${decoderOutputChannels}ch" else "unknown"
+        val trkFmt = if (trackRate > 0) "${trackRate} Hz/${trackChannels}ch" else "unknown"
+        return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
+            "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$err$werr; " +
+            "TV NCLI: $ncli$xdly$wsNote). Tap the headphones button to try again."
+    }
+
+    // v3.9: once audio was playing, a stream that goes quiet must
+    // say so within seconds — never leave "Private listening on"
+    // showing after the TV has taken the audio back (RTP silence)
+    // or the decoder/track has wedged while RTP still arrives
+    // (no PCM written). Returns true when the session must end.
+    private fun checkPlaybackStall(): Boolean {
+        if (!gotAudio) return false
+        val now = System.currentTimeMillis()
+        if (now - lastRtpAt > SILENCE_TIMEOUT_MS) {
+            fail(playbackStallFailure("audio stopped arriving from the TV"))
+            return true
+        }
+        if (now - lastPcmAt > PLAYBACK_STALL_MS) {
+            fail(playbackStallFailure("audio stopped playing — RTP still arriving but no sound reached the earphones for 10 s"))
+            return true
+        }
+        return false
     }
 
     // v3.8: one-line summary of the first RTP payload, for the
@@ -730,6 +863,17 @@ class PrivateListeningSession(
         return Base64.encodeToString(md.digest(), Base64.NO_WRAP)
     }
 
+    // v3.9: the authenticate reply, shared by the first login
+    // and by re-authentication if the TV sends a fresh challenge
+    // while streaming (see checkWsHealth).
+    private fun buildAuthJson(challenge: String): String {
+        val response = authResponse(challenge, AUTH_KEY.toByteArray(Charsets.UTF_8))
+        return "{\"request\":\"authenticate\",\"request-id\":\"1\"," +
+            "\"param-response\":\"$response\"," +
+            "\"param-has-microphone\":\"false\"," +
+            "\"param-client-friendly-name\":\"Roku Direct Remote\"}"
+    }
+
     private fun authenticate(): Boolean {
         if (!running) return false
         val sock = EcpWebSocket(tvIp)
@@ -743,12 +887,7 @@ class PrivateListeningSession(
                 sock.close()
                 return false
             }
-            val response = authResponse(challenge, AUTH_KEY.toByteArray(Charsets.UTF_8))
-            val authJson = "{\"request\":\"authenticate\",\"request-id\":\"1\"," +
-                "\"param-response\":\"$response\"," +
-                "\"param-has-microphone\":\"false\"," +
-                "\"param-client-friendly-name\":\"Roku Direct Remote\"}"
-            sock.sendText(authJson)
+            sock.sendText(buildAuthJson(challenge))
             if (waitForAuthReply(sock, 5000)) {
                 ws = sock
                 return true
@@ -840,6 +979,40 @@ class PrivateListeningSession(
         }
     }
 
+    // v3.9: while streaming, the TV can close the ecp-session
+    // WebSocket or ask for a fresh auth challenge — either way
+    // the session must not sit on a stale "Private listening on"
+    // status. Poll the socket for queued messages (a fresh
+    // challenge is answered in place) and check the socket is
+    // still alive. Returns false when the session must end
+    // (the status is already set by then).
+    private fun checkWsHealth(): Boolean {
+        val w = ws ?: return true
+        if (!w.isAlive()) {
+            fail("the TV closed the control connection")
+            return false
+        }
+        while (true) {
+            val msg = try {
+                w.pollMessage(0)
+            } catch (e: Exception) {
+                null
+            } ?: break
+            if (msg.contains("param-challenge")) {
+                val ch = jsonString(msg, "param-challenge")
+                if (ch != null) {
+                    try {
+                        w.sendText(buildAuthJson(ch))
+                    } catch (e: Exception) {
+                    }
+                }
+            } else if (msg.contains("notify")) {
+                lastWsNotify = msg.take(120)
+            }
+        }
+        return true
+    }
+
     // --- RTCP ---------------------------------------------------------------
 
     private fun putInt(buf: ByteArray, off: Int, value: Int) {
@@ -874,15 +1047,16 @@ class PrivateListeningSession(
         }
     }
 
-    // RTCP Receiver Report (RFC 3550): V=2, RC=1, PT=201, our SSRC,
-    // one report block for the TV's stream.
+    // RTCP Receiver Report (RFC 3550): V=2, RC=1, PT=201, SSRC 0
+    // (like RPListening's verified-working hardcoded RR), one
+    // report block for the TV's stream.
     private fun buildReceiverReport(): ByteArray {
         val pkt = ByteArray(32)
         pkt[0] = 0x81.toByte()
         pkt[1] = 201.toByte()
         pkt[2] = 0
         pkt[3] = 7 // length: 32 bytes = 8 words - 1
-        putInt(pkt, 4, mySsrc)
+        putInt(pkt, 4, 0) // sender SSRC 0, like RPListening
         putInt(pkt, 8, tvSsrc)
         // fraction lost, cumulative lost: 0
         putInt(pkt, 12, 0)
@@ -939,6 +1113,7 @@ class PrivateListeningSession(
     }
 
     private fun setupDecoder(config: Int = decoderConfigIndex) {
+        if (!configsTriedList.contains(config)) configsTriedList.add(config)
         val format = MediaFormat.createAudioFormat("audio/opus", SAMPLE_RATE, 2)
         when (config) {
             0 -> format.setByteBuffer("csd-0", opusHead(0)) // A
@@ -961,7 +1136,10 @@ class PrivateListeningSession(
         c.configure(format, null, null, 0)
         c.start()
         codec = c
-        ensureTrack(2)
+        // Assumed 48 kHz stereo until the decoder reports its
+        // real output format (see syncTrackToDecoder in
+        // drainOutput) — the track is re-created if it differs.
+        ensureTrack(SAMPLE_RATE, 2)
     }
 
     // OpusHead (RFC 7845) for a raw Opus stream: "OpusHead", version
@@ -981,8 +1159,18 @@ class PrivateListeningSession(
         return b
     }
 
-    private fun ensureTrack(channels: Int) {
-        if (track != null && channels == currentChannels) return
+    // v3.9: build the AudioTrack for the sample rate and channel
+    // count given — and ONLY rebuild it when either actually
+    // changes, so a track is never released while writes are in
+    // flight. The decoder's reported output format drives this
+    // (see syncTrackToDecoder): a mono stream written into a
+    // stereo track (or a wrong-rate track) sounds scrambled.
+    // Called only from the session thread, so release and write
+    // can never interleave.
+    private fun ensureTrack(sampleRate: Int, channels: Int) {
+        val rate = if (sampleRate > 0) sampleRate else SAMPLE_RATE
+        val ch = if (channels == 1) 1 else 2
+        if (track != null && ch == currentChannels && rate == currentRate) return
         try {
             track?.stop()
         } catch (e: Exception) {
@@ -992,14 +1180,15 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         track = null
-        currentChannels = if (channels == 1) 1 else 2
+        currentChannels = ch
+        currentRate = rate
         val channelConfig = if (currentChannels == 1) {
             AudioFormat.CHANNEL_OUT_MONO
         } else {
             AudioFormat.CHANNEL_OUT_STEREO
         }
         val minBuf = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE, channelConfig, AudioFormat.ENCODING_PCM_16BIT
+            rate, channelConfig, AudioFormat.ENCODING_PCM_16BIT
         )
         val bufSize = (minBuf * 4).coerceAtLeast(minBuf)
         val t = AudioTrack.Builder()
@@ -1011,7 +1200,7 @@ class PrivateListeningSession(
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(SAMPLE_RATE)
+                    .setSampleRate(rate)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(channelConfig)
                     .build()
@@ -1021,18 +1210,44 @@ class PrivateListeningSession(
             .build()
         t.play()
         track = t
+        trackRate = rate
+        trackChannels = ch
+    }
+
+    // v3.9: read the decoder's actual output format and make the
+    // AudioTrack match it (rate + channels). Called on the first
+    // output buffer and on every INFO_OUTPUT_FORMAT_CHANGED, so
+    // the track is never left playing the wrong format.
+    private fun syncTrackToDecoder(c: MediaCodec) {
+        try {
+            val fmt = c.outputFormat
+            val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                2
+            }
+            val rate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                SAMPLE_RATE
+            }
+            decoderOutputChannels = ch
+            decoderOutputRate = rate
+            ensureTrack(rate, ch)
+        } catch (e: Exception) {
+            lastDecoderError = e.message ?: e.javaClass.simpleName
+        }
     }
 
     private fun receiveLoop() {
         val socket = udp ?: return
         try {
             setupDecoder()
-            packetsAtConfigStart = 0 // config A trial starts now
+            packetsAtConfigStart = 0 // config C trial starts now
         } catch (e: Exception) {
             fail("this phone can't decode Opus audio")
             return
         }
-        var gotAudio = false
         var retriedSao = false
         val buf = ByteArray(4096)
         while (running) {
@@ -1041,6 +1256,10 @@ class PrivateListeningSession(
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
                 checkHandshakeDue()
+                // v3.9: a dead control connection or a stalled
+                // stream must be reported now, not after 60 s of
+                // a stale "Private listening on" status.
+                if (!checkWsHealth()) return
                 val now = System.currentTimeMillis()
                 if (!gotAudio) {
                     if (!retriedSao && now - waitStartMs > 10_000) {
@@ -1052,10 +1271,7 @@ class PrivateListeningSession(
                         return
                     }
                 }
-                if (gotAudio && now - lastRtpAt > SILENCE_TIMEOUT_MS) {
-                    fail("audio stopped arriving from the TV")
-                    return
-                }
+                if (checkPlaybackStall()) return
                 continue
             } catch (e: Exception) {
                 if (running) fail("audio connection broke (${e.message ?: "socket error"})")
@@ -1099,6 +1315,8 @@ class PrivateListeningSession(
                 ((buf[5].toInt() and 0xFF).toLong() shl 16) or
                 ((buf[6].toInt() and 0xFF).toLong() shl 8) or
                 (buf[7].toInt() and 0xFF).toLong()
+            // v3.9: anchor for relative presentation timestamps.
+            if (firstRtpTs == null) firstRtpTs = ts
             tvSsrc = ((buf[8].toInt() and 0xFF) shl 24) or
                 ((buf[9].toInt() and 0xFF) shl 16) or
                 ((buf[10].toInt() and 0xFF) shl 8) or
@@ -1117,22 +1335,30 @@ class PrivateListeningSession(
             if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
                 sendReceiverReport()
                 lastRrAt = System.currentTimeMillis()
+                // v3.9: check the control connection while RTP is
+                // flowing too — the socket-timeout branch never
+                // runs when packets keep arriving.
+                if (!checkWsHealth()) return
             }
             if (decodeAndPlay(payload, ts) && !gotAudio) {
                 gotAudio = true
-                onStatus("Private listening on — TV audio is playing on your phone (decoder config ${decoderConfigName(decoderConfigIndex)}).")
+                onStatus(playingStatusText())
             }
             // v3.8: the current decoder config has had its trial
             // window and produced nothing — move to the next
-            // config in the chain (A -> B -> C -> D). If all four
-            // have been tried, the 60 s watchdog fires with the
-            // full stage counts.
+            // config in the chain (C -> A -> B -> D in v3.9). If
+            // all four have been tried, the 60 s watchdog fires
+            // with the full stage counts.
             if (!gotAudio && outputBuffers == 0L &&
                 rtpPackets - packetsAtConfigStart >= DECODER_CONFIG_TRIAL_PACKETS
             ) {
                 advanceDecoderConfig()
             }
             checkHandshakeDue()
+            // v3.9: RTP can keep flowing while the decode/playback
+            // path has wedged — check the stall here too, since
+            // the socket-timeout branch never runs then.
+            if (checkPlaybackStall()) return
         }
     }
 
@@ -1145,6 +1371,20 @@ class PrivateListeningSession(
     // Each returned frame is a complete Opus packet (TOC byte +
     // frame data). Anything we cannot parse safely falls back to
     // the whole payload as a single frame (the old behaviour).
+    // v3.9: read one Opus frame length at pos (RFC 6716 §3.2.1,
+    // as used by RFC 7587 §4.2): 0..251 is the length itself in
+    // one byte; 252..255 means two bytes, length =
+    // (b0 - 252) * 256 + b1 + 252 (max 1275). Returns
+    // (length, bytesConsumed), or null if unparseable.
+    private fun readOpusFrameLength(payload: ByteArray, pos: Int): Pair<Int, Int>? {
+        if (pos >= payload.size) return null
+        val b0 = payload[pos].toInt() and 0xFF
+        if (b0 < 252) return b0 to 1
+        if (pos + 1 >= payload.size) return null
+        val b1 = payload[pos + 1].toInt() and 0xFF
+        return ((b0 - 252) * 256 + b1 + 252) to 2
+    }
+
     private fun splitOpusFrames(payload: ByteArray): List<ByteArray> {
         if (payload.size < 2) return listOf(payload)
         val toc = payload[0]
@@ -1161,19 +1401,42 @@ class PrivateListeningSession(
                 )
             }
             2 -> {
-                // Two frames, different sizes: byte 1 is the
-                // length of frame 1 (0..251 = direct; 252+ uses
-                // an extended form we do not parse — fall back).
-                val n1 = payload[1].toInt() and 0xFF
-                if (n1 <= 0 || n1 > 251) return listOf(payload)
-                val end1 = 2 + n1
+                // Two frames, different sizes: byte 1 starts the
+                // length of frame 1 (1 or 2 bytes, see
+                // readOpusFrameLength); frame 2 is the rest.
+                val (n1, used) = readOpusFrameLength(payload, 1) ?: return listOf(payload)
+                if (n1 <= 0) return listOf(payload)
+                val start1 = 1 + used
+                val end1 = start1 + n1
                 if (end1 >= payload.size) return listOf(payload)
                 listOf(
-                    byteArrayOf(toc) + payload.copyOfRange(2, end1),
+                    byteArrayOf(toc) + payload.copyOfRange(start1, end1),
                     byteArrayOf(toc) + payload.copyOfRange(end1, payload.size)
                 )
             }
-            else -> listOf(payload) // code 3 (arbitrary count) — fall back
+            else -> {
+                // v3.9: code 3 (arbitrary frame count) is now
+                // parsed instead of fed whole — feeding the
+                // count/size bytes as frame data is malformed
+                // Opus input. Layout: TOC, count (1..48), then
+                // for each frame except the last a length field
+                // (see readOpusFrameLength), then the frames.
+                val count = payload[1].toInt() and 0xFF
+                if (count < 1 || count > 48) return listOf(payload)
+                var pos = 2
+                val frames = mutableListOf<ByteArray>()
+                for (i in 0 until count - 1) {
+                    val (len, used) = readOpusFrameLength(payload, pos) ?: return listOf(payload)
+                    if (len <= 0) return listOf(payload)
+                    pos += used
+                    if (pos + len > payload.size) return listOf(payload)
+                    frames.add(byteArrayOf(toc) + payload.copyOfRange(pos, pos + len))
+                    pos += len
+                }
+                if (pos >= payload.size) return listOf(payload)
+                frames.add(byteArrayOf(toc) + payload.copyOfRange(pos, payload.size))
+                frames
+            }
         }
     }
 
@@ -1192,14 +1455,17 @@ class PrivateListeningSession(
 
     // v3.8: the current decoder config has had
     // DECODER_CONFIG_TRIAL_PACKETS packets and produced nothing
-    // — move to the next config in the chain (A -> B -> C -> D).
-    // Returns true if a new config was started, false when all
-    // four have been tried (the 60 s watchdog then fires with
-    // the full stage counts). A config that fails to start is
-    // recorded and skipped the same way.
+    // — move to the next config in the chain. v3.9: the chain
+    // order is CONFIG_ORDER (C -> A -> B -> D), since C is the
+    // config proven to decode on this TV. Returns true if a new
+    // config was started, false when all four have been tried
+    // (the 60 s watchdog then fires with the full stage counts).
+    // A config that fails to start is recorded and skipped the
+    // same way.
     private fun advanceDecoderConfig(): Boolean {
-        if (decoderConfigIndex >= 3) return false
-        decoderConfigIndex++
+        if (configOrderPos >= CONFIG_ORDER.size - 1) return false
+        configOrderPos++
+        decoderConfigIndex = CONFIG_ORDER[configOrderPos]
         decoderRestarts++
         try {
             codec?.stop()
@@ -1231,7 +1497,15 @@ class PrivateListeningSession(
     private fun decodeAndPlay(payload: ByteArray, rtpTs: Long): Boolean {
         val c = codec ?: return false
         val frames = splitOpusFrames(payload)
-        val basePtsUs = rtpTs * 1_000_000L / SAMPLE_RATE
+        // v3.9: presentation timestamps relative to the first RTP
+        // packet. The raw RTP timestamp starts at a random 32-bit
+        // value (up to ~10^13 us), which can confuse the decoder's
+        // start-up / pre-skip handling; relative timestamps start
+        // at 0 and advance by the frame duration. The 32-bit wrap
+        // is handled with an unsigned difference.
+        val first = firstRtpTs ?: rtpTs
+        val relTs = (rtpTs - first) and 0xFFFFFFFFL
+        val basePtsUs = relTs * 1_000_000L / SAMPLE_RATE
         val frameUs = if (payload.isNotEmpty()) {
             opusFrameDurationUs(payload[0].toInt() and 0xFF)
         } else {
@@ -1287,25 +1561,35 @@ class PrivateListeningSession(
             }
             when {
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    val fmt = c.outputFormat
-                    val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    } else {
-                        2
-                    }
-                    ensureTrack(ch)
+                    // v3.9: sync the track to the decoder's real
+                    // output format (rate + channels), not just
+                    // the channel count.
+                    syncTrackToDecoder(c)
                 }
                 outIndex >= 0 -> {
                     val outBuf = c.getOutputBuffer(outIndex)
                     if (outBuf != null && info.size > 0) {
+                        // v3.9: on the first output buffer, sync
+                        // the track to the decoder's actual output
+                        // format — no format-change event is
+                        // guaranteed to fire first.
+                        if (outputBuffers == 0L) syncTrackToDecoder(c)
                         outputBuffers++
                         val bytes = ByteArray(info.size)
+                        // v3.9: honour BufferInfo.offset — the
+                        // valid PCM starts at offset, not at
+                        // position 0. Reading from 0 of a buffer
+                        // whose data starts later shifts every
+                        // frame by stale bytes: scrambled audio.
+                        // (No-op when offset is 0, as usual.)
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
                         outBuf.get(bytes)
-                        ensureTrack(currentChannels)
                         val written = track?.write(bytes, 0, bytes.size) ?: -1
                         if (written > 0) {
                             pcmBytesWritten += written
                             bytesWritten += written
+                            lastPcmAt = System.currentTimeMillis()
                         } else {
                             writeErrors++
                             lastWriteError = "AudioTrack.write returned $written"
