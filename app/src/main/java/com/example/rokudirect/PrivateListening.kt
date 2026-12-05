@@ -358,6 +358,35 @@ import kotlin.random.Random
 //      playing, because v3.14 never reached its failure status
 //      and the user could not screenshot any numbers.
 //
+//  16. v3.16: v3.15's test proved the sequential handshake
+//      never even started — VDLY was sent 6 times (the 1 s
+//      retries over the ~6 s budget) but CVER was sent ZERO
+//      times, and "RTCP rx: XDLY 0": the TV sent NOTHING to
+//      our 6971 listener all session, though it answered XDLY
+//      in every version from v3.6 to v3.14. The prime suspect
+//      is the v3.15 RTCP source-port change — the only other
+//      change touching the TV's replies. v3.15 moved outgoing
+//      RTCP to a separate ephemeral socket (this session: src
+//      :48305), following Roam's note, but this Philips TV
+//      evidently replies to (source port + 1), not to 6971 by
+//      convention: old setup (source 6970) -> replies to 6971,
+//      where our listener is (proven by v3.6–v3.14); new setup
+//      (source 48305) -> replies to 48306, where nothing
+//      listens — so XDLY is lost and the handshake stalls in
+//      HS_VDLY forever. The VDLY value (600000 vs the old
+//      500000) is NOT changed here, so the port is the single
+//      isolated variable. v3.16 reverts outgoing RTCP to the
+//      6970 RTP socket (rtcpSendSocket()); the sequential
+//      handshake itself is untouched, so integer CVER should
+//      finally be sent and the next test will show whether the
+//      TV answers NCLI. The SAS probe also settled that:
+//      "SAS: not listed" — mobile-SAS is not available on this
+//      TV, the datagram path is the only one; do not pursue
+//      SAS. If NCLI still never arrives after CVER is actually
+//      sent, the handshake hypothesis is falsified and the
+//      next step is a different investigation, not another
+//      handshake tweak.
+//
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
 // result), so no failure message mentions it any more.
@@ -781,15 +810,15 @@ class PrivateListeningSession(
     // keep-alive) — the RR cadence is reported in
     // rtcpStatsText.
     @Volatile private var emptyRrSentCount = 0
-    // v3.15: outgoing RTCP leaves from a separate ephemeral
-    // socket (Roam) — not from the 6970 RTP socket. Pinning
-    // the source port made the kernel deliver replies to the
-    // outbound socket instead of the 6971 listener. The TV
-    // sends its replies to 6971 by convention (RTP+1), so
-    // this does not affect XDLY reception — proven by the
-    // fact that XDLY arrives on 6971 today while we send
-    // from 6970.
-    private var udpRtcpSend: DatagramSocket? = null
+    // v3.16: outgoing RTCP is back on the 6970 RTP socket
+    // (rtcpSendSocket()) — the v3.15 ephemeral send socket is
+    // gone. This Philips TV replies to (source port + 1), not
+    // to 6971 by convention, so sending from an ephemeral port
+    // (src :48305) sent the TV's XDLY replies to 48306, where
+    // nothing listens, and the v3.15 handshake stalled in
+    // HS_VDLY with CVER never sent. rtcpSendPort records the
+    // actual send socket's local port for the status text, so
+    // the next test can confirm it reads :6970.
     private var rtcpSendPort = 0
     // v3.15: SAS probe result (query-device-capabilities
     // after auth — read-only, never starts an SAS session).
@@ -958,10 +987,6 @@ class PrivateListeningSession(
             udpRtcp?.close()
         } catch (e: Exception) {
         }
-        try {
-            udpRtcpSend?.close()
-        } catch (e: Exception) {
-        }
     }
 
     private fun fail(reason: String) {
@@ -1054,15 +1079,6 @@ class PrivateListeningSession(
     // Every packet type arriving here is counted (see
     // rtcpRxText): a TV BYE is the end-of-stream signal.
     private fun startRtcpListener() {
-        // v3.15: outgoing RTCP leaves from a separate ephemeral
-        // socket (Roam) — see the field comment on udpRtcpSend.
-        // Best effort: if it cannot be created, the senders fall
-        // back to the 6970 RTP socket.
-        udpRtcpSend = try {
-            DatagramSocket().also { rtcpSendPort = it.localPort }
-        } catch (e: Exception) {
-            null
-        }
         val s = try {
             DatagramSocket(RTCP_LISTEN_PORT).apply { soTimeout = 1000 }
         } catch (e: Exception) {
@@ -1320,7 +1336,7 @@ class PrivateListeningSession(
             "lost ~$lost ($pct%)"
         }
         val retryPart = if (saoRetryCount > 0) ", retries: $saoRetryCount, resumed ${resumeCount}x" else ""
-        return "NCLI: $ncli ($hs), streams: $streamCount, packets: $rtpPackets, $lossPart$retryPart; ${rtcpStatsText()}; ${wsStatsText()}"
+        return "NCLI: $ncli, HS: $hs, streams: $streamCount, packets: $rtpPackets, $lossPart$retryPart; ${rtcpStatsText()}; ${wsStatsText()}"
     }
 
     // v3.9: failure text for a stream that was playing and then
@@ -1508,7 +1524,12 @@ class PrivateListeningSession(
         } else {
             ""
         }
-        val src = if (rtcpSendPort > 0) ", src :$rtcpSendPort" else ""
+        // v3.16: the source port is the 6970 RTP socket's local
+        // port (rtcpSendSocket() records it on every send); the
+        // fallback covers the status being read before the first
+        // send, so the next test can confirm it reads :6970.
+        val srcPort = if (rtcpSendPort > 0) rtcpSendPort else (udp?.localPort ?: 0)
+        val src = if (srcPort > 0) ", src :$srcPort" else ""
         val err = if (rtcpSendErrors > 0) {
             ", RTCP send errors: $rtcpSendErrors (last: $lastRtcpSendError)"
         } else {
@@ -1917,16 +1938,29 @@ class PrivateListeningSession(
         buf[off + 3] = (value and 0xFF).toByte()
     }
 
+    // v3.16: the socket outgoing RTCP leaves from — the 6970
+    // RTP socket, as in v3.6–v3.14. The v3.15 ephemeral send
+    // socket is reverted: this TV replies to (source port +
+    // 1), so an ephemeral source sent its XDLY replies to a
+    // port nothing listens on and the handshake stalled in
+    // HS_VDLY. rtcpSendPort records the socket's local port
+    // for the status text (should read :6970).
+    private fun rtcpSendSocket(): DatagramSocket? {
+        val s = udp
+        if (s != null) rtcpSendPort = s.localPort
+        return s
+    }
+
     // RTCP APP packet (RFC 3550), always 16 bytes: V=2, PT=204,
     // length 3 words, SSRC 0, 4-char name, 4-byte big-endian data.
-    // Sent to the TV's RTCP port (5150) ONLY, from the ephemeral
-    // RTCP send socket (v3.15 — was the UDP socket bound to
-    // port 6970; Roam sends from an ephemeral port).
+    // Sent to the TV's RTCP port (5150) ONLY, from the 6970 RTP
+    // socket (v3.16 revert — the v3.15 ephemeral send socket
+    // lost the TV's replies; see header item 16).
     // v3.11: every send is counted and every failure recorded —
     // a broken send path used to look identical to a TV that
     // ignores us, because the exceptions were swallowed.
     private fun sendRtcpApp(name: String, data: Int) {
-        val s = udpRtcpSend ?: udp
+        val s = rtcpSendSocket()
         if (s == null) {
             rtcpSendErrors++
             lastRtcpSendError = "RTCP $name: no UDP socket"
@@ -2031,7 +2065,7 @@ class PrivateListeningSession(
     // rtcpStatsText. A null socket or a send exception used to
     // vanish silently.
     private fun sendReceiverReportTo5150() {
-        val s = udpRtcpSend ?: udp
+        val s = rtcpSendSocket()
         if (s == null) {
             rtcpSendErrors++
             lastRtcpSendError = "RR: no UDP socket"
@@ -2061,7 +2095,7 @@ class PrivateListeningSession(
     }
 
     private fun sendEmptyReceiverReportTo5150() {
-        val s = udpRtcpSend ?: udp
+        val s = rtcpSendSocket()
         if (s == null) {
             rtcpSendErrors++
             lastRtcpSendError = "empty RR: no UDP socket"
@@ -2948,11 +2982,6 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         udpRtcp = null
-        try {
-            udpRtcpSend?.close()
-        } catch (e: Exception) {
-        }
-        udpRtcpSend = null
         rtcpSendPort = 0
         try {
             codec?.stop()
