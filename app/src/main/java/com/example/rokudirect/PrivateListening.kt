@@ -70,7 +70,10 @@ import kotlin.random.Random
 //      Then a Receiver Report every 5 s to keep the stream alive.
 //      Diagnostics: the session counts UDP packets on 6970,
 //      RTP packets, and whether the TV's NCLI arrived, and the
-//      failure status reports those numbers.
+//      failure status reports those numbers. (v3.13: the
+//      client-side NCLI send is removed — neither reference
+//      implementation sends it, and this TV never answered
+//      it. See item 13.)
 //
 //   7. v3.7: the TV DOES send audio — v3.6's test showed 1068 RTP
 //      packets arriving — but the user heard nothing and the
@@ -179,6 +182,9 @@ import kotlin.random.Random
 //      first, and the Receiver Report back to BOTH TV port 5150
 //      and the TV's RTP source port (the v3.9 behaviour — the
 //      v3.10 removal to 5150-only did not change the outcome).
+//      (v3.13: the second burst and the extra RR destination
+//      are both removed — the reference sends the burst once
+//      and RR to 5150 only. See item 13.)
 //      First RTP packet of the v3.10 test (80 61 00 00 00 00
 //      00 10 00 00 00 00, headerLen 12: V2, PT 97, seq 0, ts 16,
 //      SSRC 0) is parsed correctly by the code — those are the
@@ -209,6 +215,47 @@ import kotlin.random.Random
 //      buffer. RTP sequence tracking (first/highest/received /
 //      lost % / packets-per-second) in the failure status proves
 //      loss vs the TV actually stopping.
+//
+//  13. v3.13: v3.12's test proved the speed fix worked — 101
+//      packets/s, 0% loss, seq 0..1619 consecutive, 1620 packets
+//      = 16.2 s of audio received, all 1619 frames decoded, and
+//      the user heard the audio CLEARLY for a few seconds — then
+//      the TV stopped the stream entirely, even though our RTCP
+//      keep-alive was flowing the whole time (RR 13, last 0 s
+//      ago) and the TV answers XDLY. The app did everything
+//      right; the TV ended the stream at ~16 s. So v3.13 audits
+//      the handshake against RPListening / roku-audio-receiver /
+//      Roam and REMOVES every deviation we added as a hedge,
+//      because one of them may be what makes OS 16 end the
+//      stream: (a) our NCLI send is gone — neither reference
+//      sends NCLI from the client, and this TV never answered
+//      it; the 6971 listener stays (the TV's XDLY arrives there
+//      and proves our RTCP reaches it; the TV never sends NCLI,
+//      noted here, not chased); the ~3 s handshake fallback is
+//      now keyed off session start instead of our NCLI. (b) The
+//      second VDLY/CVER/RR burst ~1 s after the first is gone —
+//      the reference sends the burst ONCE, after the first RTP
+//      packet. (The XDLY-triggered VDLY re-send with the TV's
+//      delay value is kept: it is a value correction, not a
+//      duplicate burst, and it has never fired — the TV's XDLY
+//      is always 500 ms, our default.) (c) The Receiver Report
+//      goes to TV port 5150 ONLY again — the extra copy to the
+//      RTP source port is gone, exactly like RPListening.
+//      Two session-maintenance additions: a WebSocket ping every
+//      10 s while listening (the TV may have a ~15-20 s WS idle
+//      timeout, matching the ~16 s cutoff), counted in the
+//      status; and stall auto-recovery — when RTP has been
+//      silent for 10 s and the WebSocket is still open, re-send
+//      set-audio-output ONCE and wait 15 s more for the TV to
+//      resume, reporting whether it resumed or not. The failure
+//      status now also says whether the WebSocket was open or
+//      closed when the failure fired (a closed WS is the cause,
+//      stated plainly) and always shows the decoded-audio drop
+//      counts (frames dropped pending, PCM bytes dropped), so
+//      the next test can tell whether any decoded audio was
+//      lost after decoding. Mean step rose 8% -> 20% in v3.12's
+//      test; that may just be louder content, and the drop
+//      counts will say whether the new write path roughened it.
 //
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
@@ -274,6 +321,15 @@ internal class EcpWebSocket(private val host: String, private val port: Int = 80
 
     fun sendText(text: String) {
         sendFrame(0x1, text.toByteArray(Charsets.UTF_8))
+    }
+
+    // v3.13: WebSocket ping (RFC 6455 opcode 0x9, empty payload).
+    // The TV answers with a pong (handled in readLoop). Sent
+    // every 10 s while listening — if the TV has a WS idle
+    // timeout (~15-20 s would match the ~16 s stream cutoff),
+    // this keeps the control connection alive.
+    fun sendPing() {
+        sendFrame(0x9, ByteArray(0))
     }
 
     /** Next complete text message, or null after timeoutMs. */
@@ -482,7 +538,10 @@ class PrivateListeningSession(
         private const val RTP_PORT_FIRST = 6970 // port the official app was observed using
         private const val RTCP_PORT = 5150 // RTCP port observed in Roam's capture
         private const val RTCP_LISTEN_PORT = 6971 // TV's NCLI/XDLY replies arrive here
-        private const val NCLI_WAIT_MS = 3_000L // wait this long for the TV's XDLY after our NCLI
+        // v3.13: the ~3 s handshake fallback wait (was keyed off
+        // our NCLI; NCLI is gone — see header item 13 — so it is
+        // keyed off session start now).
+        private const val HANDSHAKE_WAIT_MS = 3_000L
         private const val PAYLOAD_TYPE_OPUS = 97
         private const val SAMPLE_RATE = 48000
         // Single settled key: the char-transformed form of Roku's
@@ -497,6 +556,13 @@ class PrivateListeningSession(
         private const val SILENCE_TIMEOUT_MS = 30_000L
         private const val PLAYBACK_STALL_MS = 10_000L
         private const val RR_INTERVAL_MS = 5_000L
+        // v3.13: WebSocket heartbeat + stall auto-recovery. Ping
+        // the ecp-session every 10 s; when RTP has been silent
+        // for 10 s and the WS is still open, re-send
+        // set-audio-output once and give the TV 15 s to resume.
+        private const val WS_PING_INTERVAL_MS = 10_000L
+        private const val RTP_STALL_RETRY_MS = 10_000L
+        private const val RESUME_WAIT_MS = 15_000L
         // v3.9: packets each decoder config gets to prove itself
         // before the chain moves on (200 packets ≈ 2 s at the
         // 100 packets/s the TV sends; 4 configs ≈ 8 s, inside
@@ -553,11 +619,12 @@ class PrivateListeningSession(
     private var lastRrAt = 0L
     private var lastSeq = 0
     private var tvSsrc = 0
-    // v3.11: lastRtpAddr/lastRtpPort track where the RTP comes
-    // from — Receiver Reports go to the TV's RTCP port (5150)
-    // AND back to the RTP source port (see sendReceiverReport).
-
-    // v3.6 diagnostics + NCLI-first handshake state.
+    // v3.6 diagnostics + handshake state. (v3.13: the NCLI-first
+    // flow is gone — the client no longer sends NCLI, the
+    // second VDLY/CVER/RR burst is gone, and RR goes to TV
+    // port 5150 only, exactly like RPListening. See header
+    // item 13. The 6971 listener stays: the TV's XDLY arrives
+    // there and proves our RTCP reaches it.)
     private var udpRtcp: DatagramSocket? = null
     private var rtcpThread: Thread? = null
     @Volatile private var tvNcliSeen = false
@@ -566,8 +633,6 @@ class PrivateListeningSession(
     @Volatile private var udpPackets6970 = 0
     @Volatile private var rtpPackets = 0
     @Volatile private var udpPackets6971 = 0
-    private var ncliSent = false
-    private var ncliSentAt = 0L
     private var handshakeSent = false
     private var lastVdlySent: Int? = null
     private val handshakeLock = Any()
@@ -643,17 +708,22 @@ class PrivateListeningSession(
     @Volatile private var pcmMaxStep = 0
     private var pcmPrevSample = 0
     private var pcmPrevValid = false
-    @Volatile private var ncliSentCount = 0
     @Volatile private var vdlySentCount = 0
     @Volatile private var cverSentCount = 0
     @Volatile private var rrSentCount = 0
     @Volatile private var lastRrSentAt = 0L
     @Volatile private var rtcpSendErrors = 0
     @Volatile private var lastRtcpSendError = ""
-    private var handshakeSentAt = 0L
-    private var handshakeResent = false
-    private var lastRtpAddr: InetAddress? = null
-    private var lastRtpPort = 0
+    // v3.13: WebSocket heartbeat (pings sent) + stall
+    // auto-recovery state. saoRetrySent: the one re-send of
+    // set-audio-output after an RTP stall; saoRetryAt: when it
+    // went out; rtpResumedAfterRetry: whether any RTP arrived
+    // after it (set in receiveLoop).
+    private var lastPingAt = 0L
+    @Volatile private var pingSentCount = 0
+    private var saoRetrySent = false
+    private var saoRetryAt = 0L
+    @Volatile private var rtpResumedAfterRetry = false
 
     // v3.12: receive-loop throughput (see file header, item
     // 12) — RTP sequence tracking (16-bit, wraps) + loop rate
@@ -724,13 +794,11 @@ class PrivateListeningSession(
                 fail(saoFailure)
                 return
             }
-            // v3.6: NCLI-first (Roam's flow, see file header).
-            // v3.5 proved set-audio-output is accepted — the TV
-            // showed its headphone icon — but no RTP arrived, so
-            // ask the TV to start the stream with an NCLI packet.
-            sendRtcpApp("NCLI", 0)
-            ncliSent = true
-            ncliSentAt = System.currentTimeMillis()
+            // v3.13: no NCLI any more (see file header item 13).
+            // Neither reference implementation sends NCLI from
+            // the client, and this TV never answered it — the
+            // handshake is VDLY + CVER + RR once, after the
+            // first RTP packet (or the ~3 s fallback).
             waitStartMs = System.currentTimeMillis()
             lastRtpAt = waitStartMs
             receiveLoop()
@@ -845,7 +913,6 @@ class PrivateListeningSession(
             if (handshakeSent) return
             handshakeSent = true
         }
-        handshakeSentAt = System.currentTimeMillis()
         val delay = xdlyUs ?: 500000
         lastVdlySent = delay
         sendRtcpApp("VDLY", delay)
@@ -854,34 +921,15 @@ class PrivateListeningSession(
         lastRrAt = System.currentTimeMillis()
     }
 
-    // v3.11: send the VDLY/CVER/RR burst a second time ~1 s
-    // after the first, in case the first burst was lost on the
-    // way to the TV. The TV has never answered with NCLI and
-    // stops RTP after ~3.7 s, so a lost first burst is worth
-    // ruling out before assuming the TV ignores us.
-    private fun resendHandshake() {
-        val delay = xdlyUs ?: 500000
-        lastVdlySent = delay
-        sendRtcpApp("VDLY", delay)
-        sendRtcpApp("CVER", 808464434)
-        sendReceiverReport()
-        lastRrAt = System.currentTimeMillis()
-    }
-
-    private fun checkHandshakeResend() {
-        if (handshakeSent && !handshakeResent && handshakeSentAt > 0 &&
-            System.currentTimeMillis() - handshakeSentAt > 1000
-        ) {
-            handshakeResent = true
-            resendHandshake()
-        }
-    }
-
-    // ~3 s after our NCLI, if the TV never answered with XDLY and
-    // no RTP has arrived, send the handshake with 500 ms anyway.
+    // v3.13: ~3 s after session start, if the TV never answered
+    // with XDLY and no RTP has arrived, send the handshake with
+    // 500 ms anyway. (v3.12 and earlier keyed this off our NCLI;
+    // NCLI is gone in v3.13 — see header item 13 — so it is
+    // keyed off waitStartMs, set in runSession right after
+    // set-audio-output.)
     private fun checkHandshakeDue() {
-        if (!handshakeSent && ncliSent &&
-            System.currentTimeMillis() - ncliSentAt > NCLI_WAIT_MS
+        if (!handshakeSent && waitStartMs > 0 &&
+            System.currentTimeMillis() - waitStartMs > HANDSHAKE_WAIT_MS
         ) {
             maybeSendHandshake()
         }
@@ -913,7 +961,7 @@ class PrivateListeningSession(
             }
             else -> "$rtpPackets packets arrived, $outputBuffers frames decoded, $pcmBytesWritten bytes written; decoder ${decoderFormatText()}; ${pcmStatsText()}${rtpHeaderText()}"
         }
-        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}; ${rtcpStatsText()}; ${rtpLossText()}). " +
+        return "no audio in 60 s ($accepted; $stage; $udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly; ${payloadInspectionText()}; ${rtcpStatsText()}; ${wsStatsText()}; ${rtpLossText()}). " +
             "Try playing a show first, then tap the headphones button."
     }
 
@@ -953,10 +1001,18 @@ class PrivateListeningSession(
         // whether the decoder outputs noise, and whether the
         // payload slice starts at the right byte.
         val rtpAgo = (System.currentTimeMillis() - lastRtpAt) / 1000
+        // v3.13: the stall auto-recovery outcome — did the TV
+        // resume after the one re-send of set-audio-output, or
+        // not? Only present when a retry was attempted.
+        val resumeNote = when {
+            !saoRetrySent -> ""
+            rtpResumedAfterRetry -> "; stream resumed after re-set-audio-output, then stopped again"
+            else -> "; TV did not resume after re-set-audio-output"
+        }
         return "$reason ($rtpPackets packets arrived, $packetsFedToDecoder fed, $outputBuffers frames decoded, $pcmBytesWritten bytes written; " +
             "decoder config ${decoderConfigName(decoderConfigIndex)}, decoder output $outFmt, track $trkFmt$rebuilds$err$werr; " +
             "${pcmStatsText()}; last RTP ${rtpAgo}s ago${rtpHeaderText()}; " +
-            "TV NCLI: $ncli$xdly$wsNote; ${rtcpStatsText()}; ${rtpLossText()}). Tap the headphones button to try again."
+            "TV NCLI: $ncli$xdly$wsNote; ${rtcpStatsText()}; ${wsStatsText()}$resumeNote; ${rtpLossText()}). Tap the headphones button to try again."
     }
 
     // v3.9: once audio was playing, a stream that goes quiet must
@@ -967,6 +1023,23 @@ class PrivateListeningSession(
     private fun checkPlaybackStall(): Boolean {
         if (!gotAudio) return false
         val now = System.currentTimeMillis()
+        val rtpSilentMs = now - lastRtpAt
+        // v3.13: stall auto-recovery — RTP has been silent for
+        // 10 s but the WebSocket is still open, so the TV may
+        // have timed the stream out rather than ended it: re-send
+        // set-audio-output ONCE and give the TV 15 s to resume.
+        // Only one retry per session; the failure text reports
+        // whether RTP resumed (see playbackStallFailure).
+        if (rtpSilentMs > RTP_STALL_RETRY_MS && !saoRetrySent && (ws?.isAlive() == true)) {
+            saoRetrySent = true
+            saoRetryAt = now
+            sendSetAudioOutputRaw()
+            onStatus("Private listening — audio stopped; asking the TV to resume…")
+            return false
+        }
+        if (saoRetrySent && now - saoRetryAt <= RESUME_WAIT_MS) {
+            return false // still inside the 15 s resume window
+        }
         if (now - lastRtpAt > SILENCE_TIMEOUT_MS) {
             fail(playbackStallFailure("audio stopped arriving from the TV"))
             return true
@@ -977,7 +1050,6 @@ class PrivateListeningSession(
             // flowing while the decoder/track wedged. Never claim
             // "RTP still arriving" unless a packet arrived within
             // the last few seconds.
-            val rtpSilentMs = now - lastRtpAt
             if (rtpSilentMs > 3000) {
                 fail(playbackStallFailure("no RTP from the TV for ${rtpSilentMs / 1000} s (last packet #$rtpPackets)"))
             } else {
@@ -1064,7 +1136,9 @@ class PrivateListeningSession(
         } else {
             ""
         }
-        return "RTCP sent: NCLI $ncliSentCount, VDLY $vdlySentCount, CVER $cverSentCount, RR $rrSentCount (last $rrAgo)$err"
+        // v3.13: NCLI is no longer sent (see header item 13), so
+        // it is no longer counted here either.
+        return "RTCP sent: VDLY $vdlySentCount, CVER $cverSentCount, RR $rrSentCount (last $rrAgo)$err"
     }
 
     // v3.10: first packet's RTP header bytes + computed header
@@ -1090,11 +1164,12 @@ class PrivateListeningSession(
         val spanMs = (lastRtpAt - firstRtpAtMs).coerceAtLeast(1L)
         val rate = rtpPackets * 1000 / spanMs
         val buf = if (udpRxBufSize > 0) ", UDP rx buf ${udpRxBufSize}B" else ""
-        val drops = if (framesDroppedPending > 0 || pcmBytesDropped > 0) {
-            ", dropped: $framesDroppedPending frames pending, $pcmBytesDropped PCM bytes"
-        } else {
-            ""
-        }
+        // v3.13: always show the drop counts, even when zero —
+        // the next test must be able to tell whether any decoded
+        // audio was lost after decoding (mean step rose 8% ->
+        // 20% in v3.12's test; the counts say whether the new
+        // write path roughened it).
+        val drops = ", dropped: $framesDroppedPending frames pending, $pcmBytesDropped PCM bytes"
         return "RTP seq $first..$seqHighestExtended, received $rtpPackets, lost ~$lost ($pct%), $rate pkts/s$buf$drops"
     }
 
@@ -1264,6 +1339,35 @@ class PrivateListeningSession(
         }
     }
 
+    // v3.13: WebSocket state + ping count, for the failure
+    // status. If the WS was closed when the stream died, that
+    // is the cause — say so plainly — rather than blaming the
+    // TV for ending the stream.
+    private fun wsStatsText(): String {
+        val state = if (ws?.isAlive() == true) "open" else "closed"
+        return "WS: $state, pings $pingSentCount"
+    }
+
+    // v3.13: WebSocket heartbeat — ping the ecp-session every
+    // 10 s while listening. The TV stopped the stream at ~16 s
+    // in v3.12's test with the keep-alive flowing, so a WS idle
+    // timeout (~15-20 s) is a live suspect. Harmless if the TV
+    // ignores pings; a dead socket is left for checkWsHealth
+    // to report. Called from receiveLoop (both branches).
+    private fun checkWsHeartbeat() {
+        val w = ws ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastPingAt > WS_PING_INTERVAL_MS) {
+            lastPingAt = now
+            try {
+                w.sendPing()
+                pingSentCount++
+            } catch (e: Exception) {
+                // Dead socket — checkWsHealth reports it.
+            }
+        }
+    }
+
     // v3.9: while streaming, the TV can close the ecp-session
     // WebSocket or ask for a fresh auth challenge — either way
     // the session must not sit on a stale "Private listening on"
@@ -1339,7 +1443,6 @@ class PrivateListeningSession(
         try {
             s.send(DatagramPacket(pkt, pkt.size, tvAddr, RTCP_PORT))
             when (name) {
-                "NCLI" -> ncliSentCount++
                 "VDLY" -> vdlySentCount++
                 "CVER" -> cverSentCount++
             }
@@ -1368,8 +1471,10 @@ class PrivateListeningSession(
         return pkt
     }
 
-    // Receiver Report to the TV's RTCP port only (used for the
-    // first-RTP handshake in receiveLoop).
+    // Receiver Report to the TV's RTCP port only. v3.13: this is
+    // now the ONLY Receiver Report sender — the extra copy to
+    // the RTP source port (v3.11) is removed, exactly like
+    // RPListening, which sends to 5150 only. See header item 13.
     // v3.11: the send is counted (and failures recorded) — see
     // rtcpStatsText. A null socket or a send exception used to
     // vanish silently.
@@ -1388,34 +1493,6 @@ class PrivateListeningSession(
         } catch (e: Exception) {
             rtcpSendErrors++
             lastRtcpSendError = "RR send failed: ${e.message ?: e.javaClass.simpleName}"
-        }
-    }
-
-    // Receiver Report to the TV's RTCP port (5150) AND to the
-    // address:port the RTP is arriving from.
-    // v3.11: the v3.9 behaviour, restored. v3.10 removed the
-    // RTP-source-port copy on the reasoning that it is not an
-    // RTCP listener — but the TV still stopped RTP after ~3.7 s
-    // with 5150-only, so the extra destination costs nothing
-    // and covers a TV whose RTCP listener is on the RTP port
-    // instead of (or as well as) 5150. RPListening sends to
-    // 5150 only and works on its TVs; this TV has never
-    // answered with NCLI, so both destinations stay on.
-    private fun sendReceiverReport() {
-        sendReceiverReportTo5150()
-        val addr = lastRtpAddr
-        val port = lastRtpPort
-        if (addr != null && port > 0) {
-            val s = udp ?: return
-            val pkt = buildReceiverReport()
-            try {
-                s.send(DatagramPacket(pkt, pkt.size, addr, port))
-                rrSentCount++
-                lastRrSentAt = System.currentTimeMillis()
-            } catch (e: Exception) {
-                rtcpSendErrors++
-                lastRtcpSendError = "RR send failed: ${e.message ?: e.javaClass.simpleName}"
-            }
         }
     }
 
@@ -1595,18 +1672,19 @@ class PrivateListeningSession(
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
                 checkHandshakeDue()
-                // v3.11: re-send the VDLY/CVER/RR burst ~1 s after
-                // the first, in case the first burst was lost.
-                checkHandshakeResend()
+                // v3.13: WebSocket heartbeat (see checkWsHeartbeat).
+                checkWsHeartbeat()
                 // v3.10: Receiver Reports are the keep-alive —
                 // send them on a timer even when no RTP arrives.
                 // Before, the RR only went out from the packet
                 // path, so the moment RTP paused the keep-alive
                 // died exactly when it was needed most, and the
                 // TV could take the stream as abandoned.
+                // v3.13: RR to TV port 5150 only (see header
+                // item 13).
                 val nowRr = System.currentTimeMillis()
                 if (handshakeSent && rtpPackets > 0 && nowRr - lastRrAt > RR_INTERVAL_MS) {
-                    sendReceiverReport()
+                    sendReceiverReportTo5150()
                     lastRrAt = nowRr
                 }
                 // v3.12: drain decoder output and flush queued
@@ -1657,11 +1735,15 @@ class PrivateListeningSession(
             }
             lastRtpAt = System.currentTimeMillis()
             rtpPackets++
-            // v3.11: remember where the RTP comes from — the
-            // Receiver Report goes there as well as to TV port
-            // 5150 (see sendReceiverReport).
-            lastRtpAddr = packet.address
-            lastRtpPort = packet.port
+            // v3.13: the stall auto-recovery resumed the stream
+            // if this packet arrived after the one re-send of
+            // set-audio-output — say so on the status, so the
+            // "asking the TV to resume…" message does not stay
+            // up while audio is playing again.
+            if (saoRetrySent && !rtpResumedAfterRetry) {
+                rtpResumedAfterRetry = true
+                onStatus(playingStatusText())
+            }
             val csrcCount = b0 and 0x0F
             var headerLen = 12 + 4 * csrcCount
             if ((b0 and 0x10) != 0 && len >= headerLen + 4) {
@@ -1721,7 +1803,8 @@ class PrivateListeningSession(
             // the failure status reports them.
             inspectPayload(payload)
             if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
-                sendReceiverReport()
+                // v3.13: RR to TV port 5150 only (see header item 13).
+                sendReceiverReportTo5150()
                 lastRrAt = System.currentTimeMillis()
                 // v3.9: check the control connection while RTP is
                 // flowing too — the socket-timeout branch never
@@ -1743,9 +1826,8 @@ class PrivateListeningSession(
                 advanceDecoderConfig()
             }
             checkHandshakeDue()
-            // v3.11: second VDLY/CVER/RR burst ~1 s after the
-            // first (no-op once it has gone out).
-            checkHandshakeResend()
+            // v3.13: WebSocket heartbeat (see checkWsHeartbeat).
+            checkWsHeartbeat()
             // v3.9: RTP can keep flowing while the decode/playback
             // path has wedged — check the stall here too, since
             // the socket-timeout branch never runs then.
