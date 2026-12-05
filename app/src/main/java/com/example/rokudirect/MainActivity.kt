@@ -66,6 +66,9 @@ class MainActivity : AppCompatActivity() {
     // v1.7 Voice control
     private var speechRecognizer: SpeechRecognizer? = null
 
+    // v3.4 Private listening (real audio)
+    @Volatile private var privateListening: PrivateListeningSession? = null
+
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
 
@@ -257,10 +260,10 @@ class MainActivity : AppCompatActivity() {
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
         findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
-        // v3.1: headphones button — checks whether this TV supports
-        // private listening. It cannot stream audio yet (see
-        // checkPrivateListening below); the status says so honestly.
-        findViewById<Button>(R.id.privateListeningButton).setOnClickListener { checkPrivateListening() }
+        // v3.4: headphones button — toggles REAL private listening
+        // (TV audio on the phone, see togglePrivateListening below).
+        // If the TV does not support it, the status says so honestly.
+        findViewById<Button>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
         // v3.0: the keyboard button is now a toggle — tap again to
         // hide the typing box and put the phone keyboard away.
         findViewById<Button>(R.id.keyboardIconButton).setOnClickListener {
@@ -316,6 +319,7 @@ class MainActivity : AppCompatActivity() {
                            }
 
     override fun onDestroy() {
+        privateListening?.stop()
         speechRecognizer?.destroy()
         super.onDestroy()
         stopServers()
@@ -685,15 +689,23 @@ class MainActivity : AppCompatActivity() {
         post("/keypress/$key", ip)
     }
 
-    // v3.1: private listening — HONESTY CHECK ONLY, no audio is
-    // streamed. Roku does not publish the private-listening audio
-    // protocol (it is not part of ECP on port 8060): the official
-    // Roku app uses a private encrypted Wi-Fi audio tunnel, and the
-    // only open-source implementation (RoMote) does it through a
-    // separate closed companion audio app, not in the remote app
-    // itself. So this button just asks the TV whether it supports
-    // private listening at all, and says plainly what that means.
-    private fun checkPrivateListening() {
+    // v3.4: private listening — REAL this time. The headphones
+    // button toggles actual TV audio on the phone: a WebSocket ECP
+    // session (ws://<TV>:8060/ecp-session, subprotocol ecp-2),
+    // challenge auth, set-audio-output telling the TV where to send
+    // RTP, Opus decode with MediaCodec, playback through AudioTrack
+    // (so it comes out of the earphones). See PrivateListening.kt
+    // for the protocol notes. Still experimental: the TV may need
+    // Control by mobile apps = Permissive, and Roku may have
+    // tightened this on OS 16.
+    private fun togglePrivateListening() {
+        val current = privateListening
+        if (current != null) {
+            privateListening = null
+            current.stop()
+            setStatus("Private listening stopped.")
+            return
+        }
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         setStatus("Checking if this TV supports private listening…")
@@ -714,13 +726,25 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) { null }
-            runOnUiThread {
-                setStatus(when (supported) {
-                    true -> "This TV supports private listening, but Roku doesn't publish how the audio stream works, so this app can't do it yet — use the official Roku app for headphone mode."
-                    false -> "This TV doesn't support private listening."
-                    else -> "Couldn't check private listening — is the TV on and connected?"
-                })
+            if (supported == false) {
+                runOnUiThread { setStatus("This TV doesn't support private listening.") }
+                return@execute
             }
+            val phoneIp = serverIp()
+            if (phoneIp == null) {
+                runOnUiThread { setStatus("Couldn't find this phone's IP — turn the hotspot on and try again.") }
+                return@execute
+            }
+            if (privateListening != null) return@execute
+            var session: PrivateListeningSession? = null
+            session = PrivateListeningSession(
+                ip,
+                phoneIp,
+                { text -> runOnUiThread { setStatus(text) } },
+                { if (privateListening === session) privateListening = null }
+            )
+            privateListening = session
+            session.start()
         }
     }
     // ---- v2.0 Keyboard / Voice -----------------------------------------
