@@ -1210,7 +1210,7 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         codec = null
-        packetsAtConfigStart = rtpPackets
+        packetsAtConfigStart = rtpPackets.toLong()
         return try {
             setupDecoder(decoderConfigIndex)
             lastDecoderError = ""
