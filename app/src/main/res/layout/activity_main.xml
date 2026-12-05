@@ -91,6 +91,45 @@
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_muted"
             android:textSize="16sp" />
+
+        <!-- v3.0: auto-discovery — find every Roku TV / stick on this
+             Wi-Fi (or phone hotspot) instead of typing an IP. -->
+        <Button
+            android:id="@+id/findRokusButton"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_primary"
+            android:text="Find Rokus"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/scanStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Tap Find Rokus to scan this Wi-Fi for Roku TVs and sticks."
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:id="@+id/foundDevicesLayout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <Button
+            android:id="@+id/scanNetworkButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_dark"
+            android:text="Scan the network instead"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
         </LinearLayout>
 
         <!-- Remote -->
@@ -118,6 +157,8 @@
                 <Button android:id="@+id/powerButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
+                    android:drawableStart="@drawable/ic_power"
+                    android:drawablePadding="6dp"
                     android:text="Power" android:textAllCaps="false"
                     android:textColor="@color/text_primary" android:textSize="16sp" />
                 <Button android:id="@+id/homeButton" android:layout_width="0dp"
@@ -177,19 +218,19 @@
                 <Button android:id="@+id/rewindButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="⏪" android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:contentDescription="Rewind"
+                    android:drawableTop="@drawable/ic_rewind" />
                 <Button android:id="@+id/playButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_primary"
-                    android:text="▶  ❚❚" android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:contentDescription="Play / Pause"
+                    android:drawableTop="@drawable/ic_play_pause" />
                 <Button android:id="@+id/forwardButton" android:layout_width="0dp"
                     android:layout_height="56dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="⏩" android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:contentDescription="Fast forward"
+                    android:drawableTop="@drawable/ic_fast_forward" />
             </LinearLayout>
 
             <LinearLayout
@@ -200,19 +241,19 @@
                 <Button android:id="@+id/volDownButton" android:layout_width="0dp"
                     android:layout_height="64dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
-                    android:text="Vol −" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="18sp" />
+                    android:contentDescription="Volume down"
+                    android:drawableTop="@drawable/ic_volume_down" />
                 <Button android:id="@+id/muteButton" android:layout_width="0dp"
                     android:layout_height="64dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_dark"
-                    android:text="🔇" android:textColor="@color/text_primary"
-                    android:textSize="18sp" />
+                    android:contentDescription="Mute"
+                    android:drawableTop="@drawable/ic_volume_mute" />
                 <Button android:id="@+id/volUpButton" android:layout_width="0dp"
                     android:layout_height="64dp" android:layout_weight="1"
                     android:background="@drawable/btn_primary"
-                    android:text="Vol +" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="18sp" />
+                    android:contentDescription="Volume up"
+                    android:drawableTop="@drawable/ic_volume_up" />
             </LinearLayout>
 
             <!-- v2.0: small voice / keyboard icon buttons under the volume controls. -->
@@ -436,7 +477,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v2.0"
+                    android:text="Roku Direct Remote  •  v3.0"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
