@@ -470,7 +470,8 @@ class PrivateListeningSession(
                     sock.close()
                     continue
                 }
-                val challenge = waitForChallenge(sock, 5000) ?: run {
+                val challenge = waitForChallenge(sock, 5000)
+                if (challenge == null) {
                     sock.close()
                     continue
                 }
