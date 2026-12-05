@@ -695,10 +695,10 @@ class MainActivity : AppCompatActivity() {
     // auth, set-audio-output telling the TV where to send RTP,
     // Opus decode with MediaCodec, playback through AudioTrack
     // (so it comes out of the earphones). See PrivateListening.kt
-    // for the protocol notes. Still experimental — the exact
-    // start-audio message was fixed from the RPListening /
-    // roku-audio-receiver sources, but only a real test on the TV
-    // proves it.
+    // for the protocol notes. Still experimental — v3.5 proved
+    // set-audio-output is accepted (the TV shows its headphone
+    // icon) but no RTP arrived, so v3.6 tries Roam's NCLI-first
+    // flow. Only a real test on the TV proves it.
     private fun togglePrivateListening() {
         val current = privateListening
         if (current != null) {
@@ -1130,17 +1130,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** All non-loopback IPv4 addresses on this phone. */
-    private fun phoneIps(): List<String> {
-        val out = mutableListOf<String>()
+    /** All non-loopback IPv4 addresses on this phone, with the interface name. */
+    private fun phoneIpsWithIface(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
         try {
             val ifaces = NetworkInterface.getNetworkInterfaces()
             while (ifaces.hasMoreElements()) {
-                val addrs = ifaces.nextElement().inetAddresses
+                val iface = ifaces.nextElement()
+                val addrs = iface.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val a = addrs.nextElement()
                     if (a is Inet4Address && !a.isLoopbackAddress) {
-                        out.add(a.hostAddress ?: continue)
+                        out.add(iface.name to (a.hostAddress ?: continue))
                     }
                 }
             }
@@ -1150,6 +1151,18 @@ class MainActivity : AppCompatActivity() {
         return out.distinct()
     }
 
+    /** All non-loopback IPv4 addresses on this phone. */
+    private fun phoneIps(): List<String> = phoneIpsWithIface().map { it.second }
+
+    // Cellular interfaces (mobile data) — a carrier CGNAT address
+    // can coincidentally share the TV's /24, so serverIp() prefers
+    // a Wi-Fi/hotspot interface for the same subnet.
+    private fun isCellularIface(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("rmnet") || n.startsWith("ccmni") ||
+            n.startsWith("wwan") || n.startsWith("ppp")
+    }
+
     /**
      * The IP the TV can reach. NOT 127.0.0.1. When this phone is the
      * hotspot host, this is the hotspot gateway address (usually the
@@ -1157,17 +1170,28 @@ class MainActivity : AppCompatActivity() {
      * same subnet as the TV, then any 10.x / 192.168.x address.
      */
     private fun serverIp(): String? {
-        val ips = phoneIps()
+        val ips = phoneIpsWithIface()
         if (ips.isEmpty()) return null
         val tvIp = targetIp ?: ipField.text?.toString()?.trim()
         if (!tvIp.isNullOrEmpty()) {
             val prefix = tvIp.substringBeforeLast('.', "")
-            ips.firstOrNull { it.startsWith("$prefix.") }?.let { return it }
+            // Same /24 as the TV, preferring a non-cellular
+            // (Wi-Fi/hotspot) interface: a carrier CGNAT address
+            // can coincidentally share the /24, and the TV can
+            // only reach the hotspot address.
+            ips.firstOrNull { it.second.startsWith("$prefix.") && !isCellularIface(it.first) }
+                ?.let { return it.second }
+            ips.firstOrNull { it.second.startsWith("$prefix.") }?.let { return it.second }
         }
-        return ips.firstOrNull { it.startsWith("10.") }
-            ?: ips.firstOrNull { it.startsWith("192.168.") }
-            ?: ips.firstOrNull { !it.startsWith("192.168.49.") }
-            ?: ips.firstOrNull()
+        val addrs = ips.map { it.second }
+        val nonCell = ips.filter { !isCellularIface(it.first) }.map { it.second }
+        return nonCell.firstOrNull { it.startsWith("10.") }
+            ?: addrs.firstOrNull { it.startsWith("10.") }
+            ?: nonCell.firstOrNull { it.startsWith("192.168.") }
+            ?: addrs.firstOrNull { it.startsWith("192.168.") }
+            ?: nonCell.firstOrNull { !it.startsWith("192.168.49.") }
+            ?: addrs.firstOrNull { !it.startsWith("192.168.49.") }
+            ?: addrs.firstOrNull()
     }
 
     private fun mediaUrl(index: Int): String? {

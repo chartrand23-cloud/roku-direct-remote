@@ -55,12 +55,22 @@ import kotlin.random.Random
 //      v3.4 got no audio — the TV accepted the session but never
 //      started streaming. (97 = jitter-buffer latency ms, 960 =
 //      samples per 20 ms Opus frame at 48 kHz.)
-//   6. Do NOT send NCLI/VDLY up front. Wait for the first RTP
-//      packet (payload type 97, Opus, 48 kHz stereo), then send
-//      VDLY (500 ms), CVER ("0002") and a Receiver Report — all to
-//      TV UDP port 5150, from the UDP socket bound to port 6970.
-//      Then send a Receiver Report every 5 s to keep the stream
-//      alive.
+//   6. v3.6: NCLI-first (Roam's flow). v3.5 did all of the above
+//      and the TV showed its own private-listening icon — so
+//      set-audio-output WAS accepted — but no RTP ever arrived.
+//      The official iOS app sends an NCLI RTCP APP packet first
+//      to initiate the stream, so v3.6 sends NCLI to TV port
+//      5150 right after set-audio-output, then listens on UDP
+//      port 6971 for the TV's NCLI/XDLY replies. When the TV's
+//      XDLY arrives, VDLY goes out with the TV's delay value;
+//      if no XDLY arrives within ~3 s, VDLY goes out with
+//      500 ms anyway, then CVER ("0002") and a Receiver Report —
+//      all to TV port 5150, from the UDP socket bound to 6970.
+//      If RTP starts first, the same handshake goes out then.
+//      Then a Receiver Report every 5 s to keep the stream alive.
+//      Diagnostics: the session counts UDP packets on 6970,
+//      RTP packets, and whether the TV's NCLI arrived, and the
+//      failure status reports those numbers.
 //
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
@@ -324,6 +334,8 @@ class PrivateListeningSession(
     companion object {
         private const val RTP_PORT_FIRST = 6970 // port the official app was observed using
         private const val RTCP_PORT = 5150 // RTCP port observed in Roam's capture
+        private const val RTCP_LISTEN_PORT = 6971 // TV's NCLI/XDLY replies arrive here
+        private const val NCLI_WAIT_MS = 3_000L // wait this long for the TV's XDLY after our NCLI
         private const val PAYLOAD_TYPE_OPUS = 97
         private const val SAMPLE_RATE = 48000
         // Single settled key: the char-transformed form of Roku's
@@ -353,6 +365,21 @@ class PrivateListeningSession(
     private var lastRtpSender: Pair<InetAddress, Int>? = null
     private val mySsrc: Int = Random.nextInt()
 
+    // v3.6 diagnostics + NCLI-first handshake state.
+    private var udpRtcp: DatagramSocket? = null
+    private var rtcpThread: Thread? = null
+    @Volatile private var tvNcliSeen = false
+    @Volatile private var xdlyUs: Int? = null
+    @Volatile private var saoAccepted = false
+    @Volatile private var udpPackets6970 = 0
+    @Volatile private var rtpPackets = 0
+    @Volatile private var udpPackets6971 = 0
+    private var ncliSent = false
+    private var ncliSentAt = 0L
+    private var handshakeSent = false
+    private var lastVdlySent: Int? = null
+    private val handshakeLock = Any()
+
     fun start() {
         if (running) return
         running = true
@@ -372,6 +399,10 @@ class PrivateListeningSession(
             udp?.close()
         } catch (e: Exception) {
         }
+        try {
+            udpRtcp?.close()
+        } catch (e: Exception) {
+        }
     }
 
     private fun fail(reason: String) {
@@ -386,7 +417,11 @@ class PrivateListeningSession(
                 return
             }
             rtpPort = port
-            onStatus("Connecting to private listening…")
+            // v3.6: listen on 6971 for the TV's NCLI/XDLY RTCP
+            // replies from the start (best effort — the session
+            // works without it, just with less diagnostics).
+            startRtcpListener()
+            onStatus("Private listening — asking the TV to send audio to $phoneIp:$rtpPort…")
             if (!authenticate()) {
                 fail("the TV rejected the login")
                 return
@@ -396,10 +431,13 @@ class PrivateListeningSession(
                 fail(saoFailure)
                 return
             }
-            // No NCLI/VDLY up front (v3.5, see file header): the
-            // TV starts the stream itself after set-audio-output,
-            // and VDLY/CVER/RR go out when the first RTP packet
-            // arrives (see receiveLoop).
+            // v3.6: NCLI-first (Roam's flow, see file header).
+            // v3.5 proved set-audio-output is accepted — the TV
+            // showed its headphone icon — but no RTP arrived, so
+            // ask the TV to start the stream with an NCLI packet.
+            sendRtcpApp("NCLI", 0)
+            ncliSent = true
+            ncliSentAt = System.currentTimeMillis()
             waitStartMs = System.currentTimeMillis()
             lastRtpAt = waitStartMs
             receiveLoop()
@@ -429,6 +467,105 @@ class PrivateListeningSession(
             }
         }
         return -1
+    }
+
+    // --- v3.6: TV RTCP replies on UDP 6971 ------------------------------
+    // The TV answers the client's NCLI with its own NCLI and XDLY
+    // RTCP APP packets on port 6971 (roku-audio-receiver listens
+    // there). A second socket + reader thread parses them: seeing
+    // the TV's NCLI proves the TV is talking back over UDP at all,
+    // and XDLY carries the A/V sync delay the TV wants.
+    private fun startRtcpListener() {
+        val s = try {
+            DatagramSocket(RTCP_LISTEN_PORT).apply { soTimeout = 1000 }
+        } catch (e: Exception) {
+            return // best effort — session continues without it
+        }
+        udpRtcp = s
+        rtcpThread = Thread({ rtcpListenerLoop(s) }, "private-listening-rtcp").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun rtcpListenerLoop(s: DatagramSocket) {
+        val buf = ByteArray(4096)
+        while (running) {
+            val packet = DatagramPacket(buf, buf.size)
+            try {
+                s.receive(packet)
+            } catch (e: SocketTimeoutException) {
+                continue
+            } catch (e: Exception) {
+                return
+            }
+            udpPackets6971++
+            val len = packet.length
+            if (len < 16) continue
+            val b0 = buf[0].toInt() and 0xFF
+            val b1 = buf[1].toInt() and 0xFF
+            if ((b0 shr 6) != 2 || b1 != 204) continue
+            val name = String(buf, 8, 4, Charsets.UTF_8)
+            val data = ((buf[12].toInt() and 0xFF) shl 24) or
+                ((buf[13].toInt() and 0xFF) shl 16) or
+                ((buf[14].toInt() and 0xFF) shl 8) or
+                (buf[15].toInt() and 0xFF)
+            when (name) {
+                "NCLI" -> tvNcliSeen = true
+                "XDLY" -> {
+                    xdlyUs = data
+                    // The TV told us its delay: use it. If the
+                    // handshake already went out with 500 ms,
+                    // re-send VDLY with the TV's value.
+                    if (handshakeSent) {
+                        if (lastVdlySent != data) {
+                            lastVdlySent = data
+                            sendRtcpApp("VDLY", data)
+                        }
+                    } else {
+                        maybeSendHandshake()
+                    }
+                }
+            }
+        }
+    }
+
+    // Send VDLY + CVER + RR exactly once, whichever trigger fires
+    // first (TV XDLY reply, first RTP packet, or the ~3 s fallback
+    // after our NCLI). Uses the TV's XDLY delay when known.
+    private fun maybeSendHandshake() {
+        synchronized(handshakeLock) {
+            if (handshakeSent) return
+            handshakeSent = true
+        }
+        val delay = xdlyUs ?: 500000
+        lastVdlySent = delay
+        sendRtcpApp("VDLY", delay)
+        sendRtcpApp("CVER", 808464434)
+        sendReceiverReportTo5150()
+        lastRrAt = System.currentTimeMillis()
+    }
+
+    // ~3 s after our NCLI, if the TV never answered with XDLY and
+    // no RTP has arrived, send the handshake with 500 ms anyway.
+    private fun checkHandshakeDue() {
+        if (!handshakeSent && ncliSent &&
+            System.currentTimeMillis() - ncliSentAt > NCLI_WAIT_MS
+        ) {
+            maybeSendHandshake()
+        }
+    }
+
+    // Failure text for the no-audio timeout: report what the
+    // session actually saw, so the next test tells us exactly
+    // where it stops.
+    private fun noAudioFailure(): String {
+        val ncli = if (tvNcliSeen) "yes" else "no"
+        val xdly = if (xdlyUs != null) ", XDLY ${xdlyUs!! / 1000} ms" else ""
+        val accepted = if (saoAccepted) "TV accepted the request" else "TV didn't answer the request"
+        return "no audio in 30 s ($accepted; $rtpPackets audio packets, " +
+            "$udpPackets6970 UDP packets on :$rtpPort, TV NCLI: $ncli$xdly). " +
+            "Try playing a show first, then tap the headphones button."
     }
 
     // --- WebSocket auth ----------------------------------------------------
@@ -521,7 +658,10 @@ class PrivateListeningSession(
             } ?: continue
             if (jsonValue(msg, "response") == "set-audio-output") {
                 val status = jsonValue(msg, "status") ?: "?"
-                if (status == "200") return null
+                if (status == "200") {
+                    saoAccepted = true
+                    return null
+                }
                 val statusMsg = jsonValue(msg, "status-msg") ?: ""
                 return "set-audio-output returned $status: $statusMsg"
             }
@@ -709,13 +849,13 @@ class PrivateListeningSession(
         }
         var gotAudio = false
         var retriedSao = false
-        var sentFirstRtpHandshake = false
         val buf = ByteArray(4096)
         while (running) {
             val packet = DatagramPacket(buf, buf.size)
             try {
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
+                checkHandshakeDue()
                 val now = System.currentTimeMillis()
                 if (!gotAudio) {
                     if (!retriedSao && now - waitStartMs > 10_000) {
@@ -723,7 +863,7 @@ class PrivateListeningSession(
                         sendSetAudioOutputRaw()
                     }
                     if (now - waitStartMs > NO_AUDIO_TIMEOUT_MS) {
-                        fail("no audio arrived in 30 s. Try playing a show first, then tap the headphones button.")
+                        fail(noAudioFailure())
                         return
                     }
                 }
@@ -736,6 +876,7 @@ class PrivateListeningSession(
                 if (running) fail("audio connection broke (${e.message ?: "socket error"})")
                 return
             }
+            udpPackets6970++
             val len = packet.length
             if (len < 12) continue
             val b0 = buf[0].toInt() and 0xFF
@@ -752,6 +893,7 @@ class PrivateListeningSession(
             }
             lastRtpSender = packet.address to packet.port
             lastRtpAt = System.currentTimeMillis()
+            rtpPackets++
             val csrcCount = b0 and 0x0F
             var headerLen = 12 + 4 * csrcCount
             if ((b0 and 0x10) != 0 && len >= headerLen + 4) {
@@ -769,16 +911,12 @@ class PrivateListeningSession(
                 ((buf[9].toInt() and 0xFF) shl 16) or
                 ((buf[10].toInt() and 0xFF) shl 8) or
                 (buf[11].toInt() and 0xFF)
-            if (!sentFirstRtpHandshake) {
-                sentFirstRtpHandshake = true
-                // First RTP packet: the TV is streaming. Answer
-                // with VDLY (500 ms delay), CVER ("0002"), then a
-                // Receiver Report — all to TV port 5150.
-                sendRtcpApp("VDLY", 500000)
-                sendRtcpApp("CVER", 808464434)
-                sendReceiverReportTo5150()
-                lastRrAt = System.currentTimeMillis()
-            }
+            // First RTP packet: the TV is streaming. Answer with
+            // VDLY (the TV's delay when known, else 500 ms),
+            // CVER ("0002"), then a Receiver Report — all to TV
+            // port 5150. maybeSendHandshake is a no-op if the
+            // handshake already went out after the TV's XDLY.
+            maybeSendHandshake()
             val payload = buf.copyOfRange(headerLen, len)
             if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
                 sendReceiverReport()
@@ -788,6 +926,7 @@ class PrivateListeningSession(
                 gotAudio = true
                 onStatus("Private listening on — TV audio is playing on your phone.")
             }
+            checkHandshakeDue()
         }
     }
 
@@ -856,6 +995,11 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         udp = null
+        try {
+            udpRtcp?.close()
+        } catch (e: Exception) {
+        }
+        udpRtcp = null
         try {
             codec?.stop()
         } catch (e: Exception) {
