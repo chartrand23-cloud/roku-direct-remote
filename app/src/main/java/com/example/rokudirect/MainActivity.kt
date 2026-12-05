@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     // v1.7 Voice control
     private var speechRecognizer: SpeechRecognizer? = null
 
-    // v3.4 Private listening (real audio)
+    // v3.5 Private listening (real audio)
     @Volatile private var privateListening: PrivateListeningSession? = null
 
     @Volatile private var groupOwnerIp: String? = null
@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
         findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
-        // v3.4: headphones button — toggles REAL private listening
+        // v3.5: headphones button — toggles REAL private listening
         // (TV audio on the phone, see togglePrivateListening below).
         // If the TV does not support it, the status says so honestly.
         findViewById<Button>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
@@ -689,15 +689,16 @@ class MainActivity : AppCompatActivity() {
         post("/keypress/$key", ip)
     }
 
-    // v3.4: private listening — REAL this time. The headphones
-    // button toggles actual TV audio on the phone: a WebSocket ECP
-    // session (ws://<TV>:8060/ecp-session, subprotocol ecp-2),
-    // challenge auth, set-audio-output telling the TV where to send
-    // RTP, Opus decode with MediaCodec, playback through AudioTrack
+    // v3.5: private listening — REAL TV audio on the phone. The
+    // headphones button toggles it: a WebSocket ECP session
+    // (ws://<TV>:8060/ecp-session, subprotocol ecp-2), challenge
+    // auth, set-audio-output telling the TV where to send RTP,
+    // Opus decode with MediaCodec, playback through AudioTrack
     // (so it comes out of the earphones). See PrivateListening.kt
-    // for the protocol notes. Still experimental: the TV may need
-    // Control by mobile apps = Permissive, and Roku may have
-    // tightened this on OS 16.
+    // for the protocol notes. Still experimental — the exact
+    // start-audio message was fixed from the RPListening /
+    // roku-audio-receiver sources, but only a real test on the TV
+    // proves it.
     private fun togglePrivateListening() {
         val current = privateListening
         if (current != null) {

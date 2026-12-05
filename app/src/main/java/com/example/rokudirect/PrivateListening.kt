@@ -22,51 +22,50 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-// ---- v3.4 Private listening (real TV audio on the phone) ------------------
+// ---- v3.5 Private listening (real TV audio on the phone) ------------------
 //
 // Reverse-engineered, undocumented Roku protocol — NOT part of the
 // documented HTTP ECP API. Pieced together from the user's own
 // research plus the Roam blog (scottdriggers.com, which captured the
-// official Roku iOS app's traffic) and the RPListening /
-// roku-audio-receiver projects it cites:
+// official Roku iOS app's traffic) and the full RPListening /
+// roku-audio-receiver sources:
 //
-//   1. WebSocket to ws://<TV>:8060/ecp-session, subprotocol "ecp-2".
+//   1. WebSocket to ws://<TV>:8060/ecp-session, subprotocol "ecp-2",
+//      with Origin / Sec-WebSocket-Origin "Android" headers.
 //   2. The TV sends {"notify":"authenticate",
 //      "param-challenge":"<base64>","timestamp":"..."}.
 //   3. Reply {"request":"authenticate","request-id":"1",
 //      "param-response":"<base64( SHA-1( challenge + AUTH_KEY ) )>",
 //      "param-has-microphone":"false",
 //      "param-client-friendly-name":"Roku Direct Remote"}.
-//      AUTH_KEY is the hardcoded Roku key with every hex digit
-//      transformed (roku-audio-receiver's char_transform): each hex
-//      value v becomes the hex digit for (24 - v) & 15, other
-//      characters (the dashes) pass through unchanged.
+//      AUTH_KEY is the single settled key "F3A278B8-1C6F-44A9-9D89-
+//      F1979CA4C6F1" — the char-transformed form (roku-audio-receiver's
+//      char_transform: each hex value v becomes the hex digit for
+//      (24 - v) & 15) of Roku's constant
+//      "95E610D0-7C29-44EF-FB0F-97F1FCE4C297". The key the user found
+//      pasted in IS that transformed form; there was never a second
+//      key, so no fallback chain is needed.
 //   4. TV answers {"response":"authenticate","response-id":"1",
 //      "status":"200","status-msg":"OK"}.
-//   5. Send {"request":"set-audio-output","request-id":"2",
-//      "param-devname":"<phoneIp>:<rtpPort>:97:960"} — the TV then
-//      streams RTP (payload type 97, Opus, 48 kHz stereo) to that
-//      UDP port. (The "param-devname" field name and the ":97:960"
-//      suffix are best-effort inferences — see the v3.4 notes; the
-//      exact set-audio-output shape could not be verified against
-//      the RPListening source, which was unreachable.)
-//   6. RTCP APP packets "NCLI" (start a stream client) and "VDLY"
-//      (audio delay, 1200 ms — same value Roam uses) are sent to
-//      the TV, and an RTCP Receiver Report is sent every 5 s to
-//      keep the stream alive. The NCLI/VDLY byte layout is also
-//      best-effort (plain RTCP APP packets, subtype 0).
+//   5. Send {"request":"set-audio-output","request-id":"1",
+//      "param-audio-output":"datagram",
+//      "param-devname":"<phoneIp>:6970:97:960"} and WAIT for the
+//      reply: {"response":"set-audio-output","status":"200",...}.
+//      The missing "param-audio-output":"datagram" was the reason
+//      v3.4 got no audio — the TV accepted the session but never
+//      started streaming. (97 = jitter-buffer latency ms, 960 =
+//      samples per 20 ms Opus frame at 48 kHz.)
+//   6. Do NOT send NCLI/VDLY up front. Wait for the first RTP
+//      packet (payload type 97, Opus, 48 kHz stereo), then send
+//      VDLY (500 ms), CVER ("0002") and a Receiver Report — all to
+//      TV UDP port 5150, from the UDP socket bound to port 6970.
+//      Then send a Receiver Report every 5 s to keep the stream
+//      alive.
 //
-// Two different hardcoded keys circulate for step 3: Roam /
-// RPListening / roku-audio-receiver use
-// "95E610D0-7C29-44EF-FB0F-97F1FCE4C297" (transformed), while the
-// research the user found uses "F3A278B8-1C6F-44A9-9D89-F1979CA4C6F1"
-// appended raw. The session tries, in order: transformed
-// 95E610D0…, raw F3A278B8…, transformed F3A278B8… — a fresh
-// WebSocket per attempt — and uses whichever the TV accepts.
+// "Control by mobile apps" does NOT need to be Permissive — Enabled
+// is enough on the same LAN (the user tested Permissive: same
+// result), so no failure message mentions it any more.
 //
-// Caveats: the TV's "Control by mobile apps" setting may need to
-// be Permissive, and Roku may have tightened this on newer
-// software (this TV is OS 16.0.4), so it may not work first try.
 // No new Gradle dependencies: the WebSocket client below is a
 // minimal hand-rolled one over java.net.Socket, and Opus decoding
 // uses Android's built-in MediaCodec ("audio/opus").
@@ -102,6 +101,8 @@ internal class EcpWebSocket(private val host: String, private val port: Int = 80
             "Sec-WebSocket-Key: $key\r\n" +
             "Sec-WebSocket-Version: 13\r\n" +
             "Sec-WebSocket-Protocol: ecp-2\r\n" +
+            "Sec-WebSocket-Origin: Android\r\n" +
+            "Origin: Android\r\n" +
             "\r\n"
         output!!.write(req.toByteArray(Charsets.UTF_8))
         output!!.flush()
@@ -325,9 +326,11 @@ class PrivateListeningSession(
         private const val RTCP_PORT = 5150 // RTCP port observed in Roam's capture
         private const val PAYLOAD_TYPE_OPUS = 97
         private const val SAMPLE_RATE = 48000
-        private const val AUTH_KEY_ROKU = "95E610D0-7C29-44EF-FB0F-97F1FCE4C297"
-        private const val AUTH_KEY_USER = "F3A278B8-1C6F-44A9-9D89-F1979CA4C6F1"
-        private const val NO_AUDIO_TIMEOUT_MS = 10_000L
+        // Single settled key: the char-transformed form of Roku's
+        // constant 95E610D0-7C29-44EF-FB0F-97F1FCE4C297 (each hex
+        // digit v -> hex digit for (24 - v) & 15). Used raw.
+        private const val AUTH_KEY = "F3A278B8-1C6F-44A9-9D89-F1979CA4C6F1"
+        private const val NO_AUDIO_TIMEOUT_MS = 30_000L
         private const val SILENCE_TIMEOUT_MS = 60_000L
         private const val RR_INTERVAL_MS = 5_000L
     }
@@ -372,10 +375,7 @@ class PrivateListeningSession(
     }
 
     private fun fail(reason: String) {
-        onStatus(
-            "Private listening failed — $reason " +
-                "(TV may need Control by mobile apps set to Permissive, or OS 16 may block it)"
-        )
+        onStatus("Private listening failed — $reason")
     }
 
     private fun runSession() {
@@ -391,10 +391,15 @@ class PrivateListeningSession(
                 fail("the TV rejected the login")
                 return
             }
-            sendSetAudioOutput()
-            // Stream initiation, best effort (see file header).
-            sendRtcpApp("NCLI", null)
-            sendRtcpApp("VDLY", 1200)
+            val saoFailure = sendSetAudioOutput()
+            if (saoFailure != null) {
+                fail(saoFailure)
+                return
+            }
+            // No NCLI/VDLY up front (v3.5, see file header): the
+            // TV starts the stream itself after set-audio-output,
+            // and VDLY/CVER/RR go out when the first RTP packet
+            // arrives (see receiveLoop).
             waitStartMs = System.currentTimeMillis()
             lastRtpAt = waitStartMs
             receiveLoop()
@@ -428,27 +433,6 @@ class PrivateListeningSession(
 
     // --- WebSocket auth ----------------------------------------------------
 
-    // roku-audio-receiver's char_transform: each hex digit value v
-    // becomes the hex digit for (24 - v) & 15; anything that is not
-    // a hex digit (the dashes) passes through unchanged.
-    private fun transformedKey(raw: String): ByteArray {
-        val sb = StringBuilder()
-        for (c in raw) {
-            val v = when (c) {
-                in '0'..'9' -> c - '0'
-                in 'A'..'F' -> c - 'A' + 10
-                in 'a'..'f' -> c - 'a' + 10
-                else -> {
-                    sb.append(c)
-                    continue
-                }
-            }
-            val t = (15 - v + 9) and 15
-            sb.append(if (t < 10) ('0' + t) else ('A' + t - 10))
-        }
-        return sb.toString().toByteArray(Charsets.UTF_8)
-    }
-
     private fun authResponse(challenge: String, keyBytes: ByteArray): String {
         val md = MessageDigest.getInstance("SHA-1")
         md.update(challenge.toByteArray(Charsets.UTF_8))
@@ -457,40 +441,33 @@ class PrivateListeningSession(
     }
 
     private fun authenticate(): Boolean {
-        val candidates = listOf(
-            transformedKey(AUTH_KEY_ROKU),
-            AUTH_KEY_USER.toByteArray(Charsets.UTF_8),
-            transformedKey(AUTH_KEY_USER)
-        )
-        for (keyBytes in candidates) {
-            if (!running) return false
-            val sock = EcpWebSocket(tvIp)
-            try {
-                if (!sock.connect()) {
-                    sock.close()
-                    continue
-                }
-                val challenge = waitForChallenge(sock, 5000)
-                if (challenge == null) {
-                    sock.close()
-                    continue
-                }
-                val response = authResponse(challenge, keyBytes)
-                val authJson = "{\"request\":\"authenticate\",\"request-id\":\"1\"," +
-                    "\"param-response\":\"$response\"," +
-                    "\"param-has-microphone\":\"false\"," +
-                    "\"param-client-friendly-name\":\"Roku Direct Remote\"}"
-                sock.sendText(authJson)
-                if (waitForAuthReply(sock, 5000)) {
-                    ws = sock
-                    return true
-                }
+        if (!running) return false
+        val sock = EcpWebSocket(tvIp)
+        try {
+            if (!sock.connect()) {
                 sock.close()
-            } catch (e: Exception) {
-                try {
-                    sock.close()
-                } catch (ignored: Exception) {
-                }
+                return false
+            }
+            val challenge = waitForChallenge(sock, 5000)
+            if (challenge == null) {
+                sock.close()
+                return false
+            }
+            val response = authResponse(challenge, AUTH_KEY.toByteArray(Charsets.UTF_8))
+            val authJson = "{\"request\":\"authenticate\",\"request-id\":\"1\"," +
+                "\"param-response\":\"$response\"," +
+                "\"param-has-microphone\":\"false\"," +
+                "\"param-client-friendly-name\":\"Roku Direct Remote\"}"
+            sock.sendText(authJson)
+            if (waitForAuthReply(sock, 5000)) {
+                ws = sock
+                return true
+            }
+            sock.close()
+        } catch (e: Exception) {
+            try {
+                sock.close()
+            } catch (ignored: Exception) {
             }
         }
         return false
@@ -521,20 +498,51 @@ class PrivateListeningSession(
         return false
     }
 
-    private fun sendSetAudioOutput() {
-        val w = ws ?: return
-        val devname = "$phoneIp:$rtpPort:97:960"
-        val json = "{\"request\":\"set-audio-output\",\"request-id\":\"2\"," +
-            "\"param-devname\":\"$devname\"}"
+    // Send set-audio-output and wait up to 5 s for the TV's reply.
+    // Returns null when the TV accepts (status 200) or when it
+    // never answers (the stream starting is the real test); returns
+    // a failure reason when the TV explicitly rejects the request.
+    private fun sendSetAudioOutput(): String? {
+        val w = ws ?: return "couldn't reach the TV"
+        val json = setAudioOutputJson()
         try {
             w.sendText(json)
         } catch (e: Exception) {
-            // Proceed anyway — RTP arriving is the real test.
+            return "couldn't reach the TV"
         }
-        // Give the TV a moment to answer; whatever it says, ignore
-        // it — the stream either starts or the watchdog below fires.
+        val deadline = System.currentTimeMillis() + 5000
+        while (running) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) return null // no reply — proceed, RTP is the real test
+            val msg = try {
+                w.pollMessage(minOf(remaining, 1000))
+            } catch (e: Exception) {
+                return null
+            } ?: continue
+            if (jsonValue(msg, "response") == "set-audio-output") {
+                val status = jsonValue(msg, "status") ?: "?"
+                if (status == "200") return null
+                val statusMsg = jsonValue(msg, "status-msg") ?: ""
+                return "set-audio-output returned $status: $statusMsg"
+            }
+            // Any other message (e.g. a notify) is not our reply — keep waiting.
+        }
+        return null
+    }
+
+    private fun setAudioOutputJson(): String {
+        val devname = "$phoneIp:$rtpPort:97:960"
+        return "{\"request\":\"set-audio-output\",\"request-id\":\"1\"," +
+            "\"param-audio-output\":\"datagram\"," +
+            "\"param-devname\":\"$devname\"}"
+    }
+
+    // Fire-and-forget resend of set-audio-output (the ~10 s retry
+    // in receiveLoop): no reply wait, so RTP reception is not stalled.
+    private fun sendSetAudioOutputRaw() {
+        val w = ws ?: return
         try {
-            w.pollMessage(2000)
+            w.sendText(setAudioOutputJson())
         } catch (e: Exception) {
         }
     }
@@ -548,39 +556,34 @@ class PrivateListeningSession(
         buf[off + 3] = (value and 0xFF).toByte()
     }
 
-    // RTCP APP packet (RFC 3550): V=2, PT=204, SSRC, 4-char name,
-    // optional 4-byte data. Sent to the observed RTCP port and to
-    // our own RTP port, in case the TV multiplexes RTCP there.
-    private fun sendRtcpApp(name: String, data: Int?) {
+    // RTCP APP packet (RFC 3550), always 16 bytes: V=2, PT=204,
+    // length 3 words, SSRC 0, 4-char name, 4-byte big-endian data.
+    // Sent to the TV's RTCP port (5150) ONLY, from the UDP socket
+    // bound to port 6970.
+    private fun sendRtcpApp(name: String, data: Int) {
         val s = udp ?: return
-        val total = if (data != null) 16 else 12
-        val pkt = ByteArray(total)
+        val pkt = ByteArray(16)
         pkt[0] = 0x80.toByte()
         pkt[1] = 204.toByte()
-        val words = total / 4
-        pkt[2] = (((words - 1) shr 8) and 0xFF).toByte()
-        pkt[3] = ((words - 1) and 0xFF).toByte()
-        putInt(pkt, 4, mySsrc)
+        pkt[2] = 0
+        pkt[3] = 3 // length: 16 bytes = 4 words - 1
+        putInt(pkt, 4, 0) // SSRC 0
         name.toByteArray(Charsets.UTF_8).copyInto(pkt, 8, 0, 4)
-        if (data != null) putInt(pkt, 12, data)
+        putInt(pkt, 12, data)
         val tvAddr = try {
             InetAddress.getByName(tvIp)
         } catch (e: Exception) {
             return
         }
-        for (p in listOf(RTCP_PORT, rtpPort).distinct()) {
-            try {
-                s.send(DatagramPacket(pkt, pkt.size, tvAddr, p))
-            } catch (e: Exception) {
-            }
+        try {
+            s.send(DatagramPacket(pkt, pkt.size, tvAddr, RTCP_PORT))
+        } catch (e: Exception) {
         }
     }
 
     // RTCP Receiver Report (RFC 3550): V=2, RC=1, PT=201, our SSRC,
-    // one report block for the TV's stream. Sent to the address the
-    // RTP is coming from and to the observed RTCP port.
-    private fun sendReceiverReport() {
-        val s = udp ?: return
+    // one report block for the TV's stream.
+    private fun buildReceiverReport(): ByteArray {
         val pkt = ByteArray(32)
         pkt[0] = 0x81.toByte()
         pkt[1] = 201.toByte()
@@ -594,6 +597,25 @@ class PrivateListeningSession(
         putInt(pkt, 20, 0) // interarrival jitter
         putInt(pkt, 24, 0) // last SR timestamp
         putInt(pkt, 28, 0) // delay since last SR
+        return pkt
+    }
+
+    // Receiver Report to the TV's RTCP port only (used for the
+    // first-RTP handshake in receiveLoop).
+    private fun sendReceiverReportTo5150() {
+        val s = udp ?: return
+        val pkt = buildReceiverReport()
+        try {
+            s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(tvIp), RTCP_PORT))
+        } catch (e: Exception) {
+        }
+    }
+
+    // Receiver Report, sent to the address the RTP is coming from
+    // and to the observed RTCP port.
+    private fun sendReceiverReport() {
+        val s = udp ?: return
+        val pkt = buildReceiverReport()
         val targets = mutableListOf<Pair<InetAddress, Int>>()
         lastRtpSender?.let { targets.add(it) }
         try {
@@ -686,6 +708,8 @@ class PrivateListeningSession(
             return
         }
         var gotAudio = false
+        var retriedSao = false
+        var sentFirstRtpHandshake = false
         val buf = ByteArray(4096)
         while (running) {
             val packet = DatagramPacket(buf, buf.size)
@@ -693,9 +717,15 @@ class PrivateListeningSession(
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
                 val now = System.currentTimeMillis()
-                if (!gotAudio && now - waitStartMs > NO_AUDIO_TIMEOUT_MS) {
-                    fail("no audio arrived from the TV")
-                    return
+                if (!gotAudio) {
+                    if (!retriedSao && now - waitStartMs > 10_000) {
+                        retriedSao = true
+                        sendSetAudioOutputRaw()
+                    }
+                    if (now - waitStartMs > NO_AUDIO_TIMEOUT_MS) {
+                        fail("no audio arrived in 30 s. Try playing a show first, then tap the headphones button.")
+                        return
+                    }
                 }
                 if (gotAudio && now - lastRtpAt > SILENCE_TIMEOUT_MS) {
                     fail("audio stopped arriving from the TV")
@@ -713,9 +743,10 @@ class PrivateListeningSession(
             if ((b0 shr 6) != 2) continue
             val pt = b1 and 0x7F
             if (pt != PAYLOAD_TYPE_OPUS) {
-                // RTCP from the TV (NCLI/VDLY replies, sender
-                // reports). Not decoded — just remember the sender
-                // so Receiver Reports go back to the right place.
+                // Not RTP audio (sender reports, or NCLI/XDLY if
+                // the TV sends any). Not decoded — just remember
+                // the sender so Receiver Reports go back to the
+                // right place.
                 lastRtpSender = packet.address to packet.port
                 continue
             }
@@ -738,6 +769,16 @@ class PrivateListeningSession(
                 ((buf[9].toInt() and 0xFF) shl 16) or
                 ((buf[10].toInt() and 0xFF) shl 8) or
                 (buf[11].toInt() and 0xFF)
+            if (!sentFirstRtpHandshake) {
+                sentFirstRtpHandshake = true
+                // First RTP packet: the TV is streaming. Answer
+                // with VDLY (500 ms delay), CVER ("0002"), then a
+                // Receiver Report — all to TV port 5150.
+                sendRtcpApp("VDLY", 500000)
+                sendRtcpApp("CVER", 808464434)
+                sendReceiverReportTo5150()
+                lastRrAt = System.currentTimeMillis()
+            }
             val payload = buf.copyOfRange(headerLen, len)
             if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
                 sendReceiverReport()
@@ -846,5 +887,27 @@ class PrivateListeningSession(
         val q2 = msg.indexOf('"', q1 + 1)
         if (q2 < 0) return null
         return msg.substring(q1 + 1, q2)
+    }
+
+    // Like jsonString, but also returns a bare JSON number/bool
+    // (unquoted) when the value is not a string — e.g. "status"
+    // may arrive as "200" or as 200.
+    private fun jsonValue(msg: String, key: String): String? {
+        val k = "\"$key\""
+        val i = msg.indexOf(k)
+        if (i < 0) return null
+        val colon = msg.indexOf(':', i + k.length)
+        if (colon < 0) return null
+        var j = colon + 1
+        while (j < msg.length && msg[j].isWhitespace()) j++
+        if (j >= msg.length) return null
+        if (msg[j] == '"') {
+            val q2 = msg.indexOf('"', j + 1)
+            if (q2 < 0) return null
+            return msg.substring(j + 1, q2)
+        }
+        var end = j
+        while (end < msg.length && msg[end] != ',' && msg[end] != '}') end++
+        return msg.substring(j, end).trim()
     }
 }
