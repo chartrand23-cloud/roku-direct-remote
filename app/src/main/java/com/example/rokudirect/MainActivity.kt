@@ -239,7 +239,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.disneyButton).setOnClickListener { launchApp(291097) }
         findViewById<Button>(R.id.youtubeButton).setOnClickListener { launchApp(837) }
         findViewById<Button>(R.id.paramountButton).setOnClickListener { launchApp(31440) }
-        findViewById<Button>(R.id.searchButton).setOnClickListener { openSearch() }
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
@@ -684,23 +683,6 @@ class MainActivity : AppCompatActivity() {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/keypress/$key", ip)
-    }
-
-    // v3.1: the TV ignores the Search key while inside an app — it
-    // only works from the home screen. Go Home first, wait, then
-    // Search, so the button works from anywhere.
-    private fun openSearch() {
-        executor.execute {
-            val ip = targetIp ?: ipField.text?.toString()?.trim()
-            if (ip.isNullOrEmpty()) {
-                runOnUiThread { toast("No TV IP yet — enter it above.") }
-                return@execute
-            }
-            postCode("/keypress/Home", ip)
-            Thread.sleep(800)
-            postCode("/keypress/Search", ip)
-            runOnUiThread { setStatus("Search opened — type with the keyboard button.") }
-        }
     }
 
     // v3.1: private listening — HONESTY CHECK ONLY, no audio is
