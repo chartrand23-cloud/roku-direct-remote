@@ -64,7 +64,8 @@ import kotlin.random.Random
 //      port 6971 for the TV's NCLI/XDLY replies. When the TV's
 //      XDLY arrives, VDLY goes out with the TV's delay value;
 //      if no XDLY arrives within ~3 s, VDLY goes out with
-//      500 ms anyway, then CVER ("0002") and a Receiver Report —
+//      500 ms anyway, then CVER (as four ASCII digits,
+//      0x30303032) and a Receiver Report —
 //      all to TV port 5150, from the UDP socket bound to 6970.
 //      If RTP starts first, the same handshake goes out then.
 //      Then a Receiver Report every 5 s to keep the stream alive.
@@ -306,6 +307,56 @@ import kotlin.random.Random
 //      2's timestamps wrap to ~2^32 and confuse the decoder).
 //      Loss is now summed over each stream's span instead of
 //      one global range.
+//
+//  15. v3.15: v3.14's test (video) proved the truthful RR did
+//      NOT stop the TV ending the stream — the audio still
+//      bounces TV<->phone, the TV ends the stream after a few
+//      seconds and the app's retry brings it back. Fresh
+//      research into Roam's current protocol doc
+//      (audio-protocol.md) and RTCP.swift found the RTCP
+//      handshake is SEQUENTIAL with waits, and CVER is an
+//      integer — not the ASCII digits v3.6–v3.14 sent (packed
+//      as 0x30303032). Roam's exact sequence: (1) VDLY 600000 µs
+//      to TV:5150; (2) wait for XDLY echoing exactly 600000
+//      (retry VDLY after 1 s); (3) only then CVER = 2 as a
+//      32-bit big-endian integer; (4) wait for NCLI (retry
+//      CVER after 1 s); (5) once NCLI arrives the handshake is
+//      complete and the client sends an EMPTY 8-byte receiver
+//      report (PT 201, RC 0, SSRC 0) every 1 s. NCLI is the
+//      TV's acknowledgement of CVER, sent by the TV only —
+//      our TV has NEVER sent NCLI while it DOES send XDLY,
+//      which fits exactly: our VDLY step works, our CVER step
+//      fails. With the handshake uncompleted the TV starts the
+//      stream anyway but kills it after a short grace period;
+//      a fresh set-audio-output restarts the cycle. The older
+//      references used the ASCII CVER and the burst; Roam's
+//      change to integer 2 is evidence the old value stopped
+//      eliciting NCLI on newer TVs. The RR content is NOT the
+//      cause (three references use three different RRs, all
+//      reportedly working), the WS needs no keep-alive, and
+//      there is no documented stream timeout. v3.15 replaces
+//      the burst with this sequential state machine (VDLY ->
+//      XDLY -> CVER -> NCLI -> empty RR 1 s), each step
+//      retrying every 1 s for ~6 s; if NCLI never arrives the
+//      session falls back to the v3.14 behaviour (truthful
+//      32-byte RR every 5 s) and keeps reporting "TV NCLI:
+//      no" — the audio never waits on the handshake. Outgoing
+//      RTCP now leaves from a separate ephemeral socket (Roam:
+//      pinning it to the listener port made the kernel deliver
+//      replies to the outbound socket); the TV sends its
+//      replies to 6971 by convention (RTP+1), so XDLY
+//      reception is unaffected. Diagnostics bundled in: every
+//      RTCP packet type arriving on 6971 is counted (SR/BYE/
+//      APP by name) so a TV BYE is caught; a read-only
+//      query-device-capabilities after auth reports whether
+//      "mobile-sas" is listed (SAS is NOT started — it is a
+//      much bigger build and the swift-roku-sas code is GPL,
+//      which matters for selling the app); the live "on" and
+//      interim statuses now carry the running totals (NCLI,
+//      handshake state, streams, packets, loss, retries,
+//      RR cadence, RTCP rx counts), refreshed every 5 s while
+//      playing, because v3.14 never reached its failure status
+//      and the user could not screenshot any numbers.
 //
 // "Control by mobile apps" does NOT need to be Permissive — Enabled
 // is enough on the same LAN (the user tested Permissive: same
@@ -588,10 +639,22 @@ class PrivateListeningSession(
         private const val RTP_PORT_FIRST = 6970 // port the official app was observed using
         private const val RTCP_PORT = 5150 // RTCP port observed in Roam's capture
         private const val RTCP_LISTEN_PORT = 6971 // TV's NCLI/XDLY replies arrive here
-        // v3.13: the ~3 s handshake fallback wait (was keyed off
-        // our NCLI; NCLI is gone — see header item 13 — so it is
-        // keyed off session start now).
-        private const val HANDSHAKE_WAIT_MS = 3_000L
+        // v3.15: Roam's sequential RTCP handshake (see file
+        // header item 15): VDLY 600000 µs, wait for XDLY
+        // echoing 600000, then CVER as integer 2, wait for
+        // NCLI, then the empty 8-byte RR every 1 s. Each step
+        // retries every 1 s for up to ~6 s; if the handshake
+        // never completes, fall back to the v3.14 behaviour
+        // (truthful 32-byte RR every 5 s). Audio never waits
+        // on the handshake.
+        private const val VDLY_US = 600000
+        private const val HS_STEP_TIMEOUT_MS = 6_000L
+        private const val HS_RETRY_MS = 1_000L
+        private const val EMPTY_RR_INTERVAL_MS = 1_000L
+        private const val HS_VDLY = 0
+        private const val HS_CVER = 1
+        private const val HS_COMPLETE = 2
+        private const val HS_FALLBACK = 3
         private const val PAYLOAD_TYPE_OPUS = 97
         private const val SAMPLE_RATE = 48000
         // Single settled key: the char-transformed form of Roku's
@@ -677,12 +740,11 @@ class PrivateListeningSession(
     private var lastRrAt = 0L
     private var lastSeq = 0
     private var tvSsrc = 0
-    // v3.6 diagnostics + handshake state. (v3.13: the NCLI-first
-    // flow is gone — the client no longer sends NCLI, the
-    // second VDLY/CVER/RR burst is gone, and RR goes to TV
-    // port 5150 only, exactly like RPListening. See header
-    // item 13. The 6971 listener stays: the TV's XDLY arrives
-    // there and proves our RTCP reaches it.)
+    // v3.6 diagnostics + handshake state. (v3.15: the burst
+    // handshake is gone — see file header item 15. The 6971
+    // listener stays: the TV's XDLY arrives there and proves
+    // our RTCP reaches it, and NCLI arriving there completes
+    // the handshake.)
     private var udpRtcp: DatagramSocket? = null
     private var rtcpThread: Thread? = null
     @Volatile private var tvNcliSeen = false
@@ -691,9 +753,51 @@ class PrivateListeningSession(
     @Volatile private var udpPackets6970 = 0
     @Volatile private var rtpPackets = 0
     @Volatile private var udpPackets6971 = 0
-    private var handshakeSent = false
-    private var lastVdlySent: Int? = null
+    // v3.15: sequential RTCP handshake state (see file header
+    // item 15). The listener thread (XDLY/NCLI arrivals) and
+    // the session thread (retries/timeouts) both move this
+    // state — transitions hold handshakeLock.
+    @Volatile private var handshakeState = HS_VDLY
+    private var handshakeStepStartedAt = 0L
+    private var vdlySentAt = 0L
+    private var cverSentAt = 0L
     private val handshakeLock = Any()
+    // v3.15: RTCP receive diagnostics — every packet type
+    // arriving on UDP 6971, counted. A TV BYE (PT 203) is the
+    // end-of-stream signal no reference watches for; any
+    // SR/SDES/other traffic is visible here too.
+    @Volatile private var rtcpRxSr = 0
+    @Volatile private var rtcpRxRr = 0
+    @Volatile private var rtcpRxSdes = 0
+    @Volatile private var rtcpRxBye = 0
+    @Volatile private var rtcpRxApp = 0
+    @Volatile private var rtcpRxAppNcli = 0
+    @Volatile private var rtcpRxAppXdly = 0
+    @Volatile private var rtcpRxAppOther = 0
+    @Volatile private var rtcpRxOther = 0
+    @Volatile private var lastByeAtMs = 0L
+    @Volatile private var lastSrAtMs = 0L
+    // v3.15: empty-RR count (the completed-handshake
+    // keep-alive) — the RR cadence is reported in
+    // rtcpStatsText.
+    @Volatile private var emptyRrSentCount = 0
+    // v3.15: outgoing RTCP leaves from a separate ephemeral
+    // socket (Roam) — not from the 6970 RTP socket. Pinning
+    // the source port made the kernel deliver replies to the
+    // outbound socket instead of the 6971 listener. The TV
+    // sends its replies to 6971 by convention (RTP+1), so
+    // this does not affect XDLY reception — proven by the
+    // fact that XDLY arrives on 6971 today while we send
+    // from 6970.
+    private var udpRtcpSend: DatagramSocket? = null
+    private var rtcpSendPort = 0
+    // v3.15: SAS probe result (query-device-capabilities
+    // after auth — read-only, never starts an SAS session).
+    @Volatile private var sasStatus = "SAS: unknown"
+    // v3.15: live-status refresh while playing, and the
+    // decoupled WS-health check timer (see receiveLoop).
+    private var lastLiveStatusAt = 0L
+    private var lastWsCheckAt = 0L
 
     // v3.7 decode/playback diagnostics (see file header). Every
     // stage of packets -> decoder -> earphones is counted, and
@@ -854,6 +958,10 @@ class PrivateListeningSession(
             udpRtcp?.close()
         } catch (e: Exception) {
         }
+        try {
+            udpRtcpSend?.close()
+        } catch (e: Exception) {
+        }
     }
 
     private fun fail(reason: String) {
@@ -877,18 +985,23 @@ class PrivateListeningSession(
                 fail("the TV rejected the login")
                 return
             }
+            // v3.15: probe device capabilities (read-only) —
+            // is "mobile-sas" listed as an audio destination
+            // on this TV? Never starts an SAS session.
+            queryDeviceCapabilities()
             val saoFailure = sendSetAudioOutput()
             if (saoFailure != null) {
                 fail(saoFailure)
                 return
             }
-            // v3.13: no NCLI any more (see file header item 13).
-            // Neither reference implementation sends NCLI from
-            // the client, and this TV never answered it — the
-            // handshake is VDLY + CVER + RR once, after the
-            // first RTP packet (or the ~3 s fallback).
+            // v3.15: sequential RTCP handshake (see file header
+            // item 15) — VDLY 600000 µs first, then wait for
+            // XDLY echoing 600000, then CVER as integer 2, wait
+            // for NCLI. Audio never waits on it: RTP flows and
+            // plays while the handshake proceeds.
             waitStartMs = System.currentTimeMillis()
             lastRtpAt = waitStartMs
+            startHandshake()
             receiveLoop()
         } catch (e: Throwable) {
             // v3.9: catch Throwable, not just Exception — anything
@@ -933,12 +1046,23 @@ class PrivateListeningSession(
     }
 
     // --- v3.6: TV RTCP replies on UDP 6971 ------------------------------
-    // The TV answers the client's NCLI with its own NCLI and XDLY
-    // RTCP APP packets on port 6971 (roku-audio-receiver listens
-    // there). A second socket + reader thread parses them: seeing
-    // the TV's NCLI proves the TV is talking back over UDP at all,
-    // and XDLY carries the A/V sync delay the TV wants.
+    // The TV sends its RTCP APP replies (NCLI, XDLY) on port 6971
+    // (RTP port + 1, the conventional RTCP port). A second socket
+    // + reader thread parses them: the TV's XDLY carries the A/V
+    // sync delay, and its NCLI (v3.15) completes the handshake —
+    // seeing either proves the TV is talking back over UDP at all.
+    // Every packet type arriving here is counted (see
+    // rtcpRxText): a TV BYE is the end-of-stream signal.
     private fun startRtcpListener() {
+        // v3.15: outgoing RTCP leaves from a separate ephemeral
+        // socket (Roam) — see the field comment on udpRtcpSend.
+        // Best effort: if it cannot be created, the senders fall
+        // back to the 6970 RTP socket.
+        udpRtcpSend = try {
+            DatagramSocket().also { rtcpSendPort = it.localPort }
+        } catch (e: Exception) {
+            null
+        }
         val s = try {
             DatagramSocket(RTCP_LISTEN_PORT).apply { soTimeout = 1000 }
         } catch (e: Exception) {
@@ -951,6 +1075,11 @@ class PrivateListeningSession(
         }
     }
 
+    // v3.15: every RTCP packet type arriving on UDP 6971 is
+    // counted (a TV BYE is the end-of-stream signal no
+    // reference watches for). APP packets are counted by name;
+    // NCLI completes the handshake, XDLY advances it (see
+    // onNcliArrived / onXdlyArrived).
     private fun rtcpListenerLoop(s: DatagramSocket) {
         val buf = ByteArray(4096)
         while (running) {
@@ -964,63 +1093,162 @@ class PrivateListeningSession(
             }
             udpPackets6971++
             val len = packet.length
-            if (len < 16) continue
+            if (len < 2) {
+                rtcpRxOther++
+                continue
+            }
             val b0 = buf[0].toInt() and 0xFF
             val b1 = buf[1].toInt() and 0xFF
-            if ((b0 shr 6) != 2 || b1 != 204) continue
-            val name = String(buf, 8, 4, Charsets.UTF_8)
-            val data = ((buf[12].toInt() and 0xFF) shl 24) or
-                ((buf[13].toInt() and 0xFF) shl 16) or
-                ((buf[14].toInt() and 0xFF) shl 8) or
-                (buf[15].toInt() and 0xFF)
-            when (name) {
-                "NCLI" -> tvNcliSeen = true
-                "XDLY" -> {
-                    xdlyUs = data
-                    // The TV told us its delay: use it. If the
-                    // handshake already went out with 500 ms,
-                    // re-send VDLY with the TV's value.
-                    if (handshakeSent) {
-                        if (lastVdlySent != data) {
-                            lastVdlySent = data
-                            sendRtcpApp("VDLY", data)
+            if ((b0 shr 6) != 2) {
+                rtcpRxOther++
+                continue
+            }
+            val now = System.currentTimeMillis()
+            when (b1) {
+                200 -> {
+                    rtcpRxSr++
+                    lastSrAtMs = now
+                }
+                201 -> rtcpRxRr++
+                202 -> rtcpRxSdes++
+                203 -> {
+                    rtcpRxBye++
+                    lastByeAtMs = now
+                }
+                204 -> {
+                    rtcpRxApp++
+                    if (len < 12) {
+                        rtcpRxAppOther++
+                        continue
+                    }
+                    val name = String(buf, 8, 4, Charsets.UTF_8)
+                    when (name) {
+                        "NCLI" -> onNcliArrived()
+                        "XDLY" -> {
+                            if (len < 16) {
+                                rtcpRxAppOther++
+                            } else {
+                                rtcpRxAppXdly++
+                                val data = ((buf[12].toInt() and 0xFF) shl 24) or
+                                    ((buf[13].toInt() and 0xFF) shl 16) or
+                                    ((buf[14].toInt() and 0xFF) shl 8) or
+                                    (buf[15].toInt() and 0xFF)
+                                onXdlyArrived(data)
+                            }
                         }
-                    } else {
-                        maybeSendHandshake()
+                        else -> rtcpRxAppOther++
                     }
                 }
+                else -> rtcpRxOther++
             }
         }
     }
 
-    // Send VDLY + CVER + RR exactly once, whichever trigger fires
-    // first (TV XDLY reply, first RTP packet, or the ~3 s fallback
-    // after our NCLI). Uses the TV's XDLY delay when known.
-    private fun maybeSendHandshake() {
+    // --- v3.15: sequential RTCP handshake (see file header
+    // item 15) -------------------------------------------------------
+    // Roam's exact sequence: VDLY 600000 µs -> wait for XDLY
+    // echoing 600000 -> CVER as integer 2 -> wait for NCLI ->
+    // empty 8-byte RR every 1 s. Each step retries every 1 s
+    // for up to ~6 s; if the handshake never completes, the
+    // session falls back to the v3.14 behaviour (truthful
+    // 32-byte RR every 5 s) and keeps reporting "TV NCLI: no".
+    // Audio never waits on the handshake: RTP flows and plays
+    // while it proceeds, and the state machine is driven from
+    // the receive loop (checkHandshakeProgress) plus the 6971
+    // listener thread (onXdlyArrived / onNcliArrived).
+
+    // Start the handshake: VDLY 600000 µs to TV:5150. Called
+    // once, right after set-audio-output (runSession).
+    private fun startHandshake() {
         synchronized(handshakeLock) {
-            if (handshakeSent) return
-            handshakeSent = true
+            handshakeState = HS_VDLY
+            handshakeStepStartedAt = System.currentTimeMillis()
         }
-        val delay = xdlyUs ?: 500000
-        lastVdlySent = delay
-        sendRtcpApp("VDLY", delay)
-        sendRtcpApp("CVER", 808464434)
-        sendReceiverReportTo5150()
-        lastRrAt = System.currentTimeMillis()
+        sendVdly()
     }
 
-    // v3.13: ~3 s after session start, if the TV never answered
-    // with XDLY and no RTP has arrived, send the handshake with
-    // 500 ms anyway. (v3.12 and earlier keyed this off our NCLI;
-    // NCLI is gone in v3.13 — see header item 13 — so it is
-    // keyed off waitStartMs, set in runSession right after
-    // set-audio-output.)
-    private fun checkHandshakeDue() {
-        if (!handshakeSent && waitStartMs > 0 &&
-            System.currentTimeMillis() - waitStartMs > HANDSHAKE_WAIT_MS
-        ) {
-            maybeSendHandshake()
+    // (Re-)send VDLY 600000 µs. Records the send time for the
+    // 1 s retry timer.
+    private fun sendVdly() {
+        vdlySentAt = System.currentTimeMillis()
+        sendRtcpApp("VDLY", VDLY_US)
+    }
+
+    // Send CVER as a 32-bit big-endian INTEGER 2 (bytes
+    // 00 00 00 02) — NOT the ASCII digits v3.6–v3.14 sent
+    // (packed as 0x30303032). Roam's current protocol doc: the
+    // TV only answers a CVER it accepts with NCLI, and it never
+    // answered ours.
+    private fun sendCver() {
+        cverSentAt = System.currentTimeMillis()
+        sendRtcpApp("CVER", 2)
+    }
+
+    // TV's XDLY arrived on 6971. In the VDLY step, only an
+    // echo of exactly 600000 advances the handshake (Roam);
+    // any other value means the TV answered but did not echo
+    // ours, so re-send VDLY and keep waiting inside the step
+    // budget.
+    private fun onXdlyArrived(value: Int) {
+        xdlyUs = value
+        var advance = false
+        var reInsist = false
+        synchronized(handshakeLock) {
+            if (handshakeState == HS_VDLY) {
+                if (value == VDLY_US) {
+                    handshakeState = HS_CVER
+                    handshakeStepStartedAt = System.currentTimeMillis()
+                    advance = true
+                } else {
+                    reInsist = true
+                }
+            }
         }
+        if (advance) sendCver() else if (reInsist) sendVdly()
+    }
+
+    // TV's NCLI arrived on 6971 — the TV accepted our CVER.
+    // The handshake is complete; from here the keep-alive is
+    // the empty 8-byte Receiver Report every 1 s (Roam). Also
+    // completes from FALLBACK: a late NCLI is still the TV's
+    // acknowledgement of the last CVER we sent.
+    private fun onNcliArrived() {
+        tvNcliSeen = true
+        rtcpRxAppNcli++
+        synchronized(handshakeLock) {
+            if (handshakeState == HS_CVER || handshakeState == HS_FALLBACK) {
+                handshakeState = HS_COMPLETE
+            }
+        }
+    }
+
+    // Drive the handshake from the receive loop (called from
+    // both branches, like checkWsHeartbeat). Retries the
+    // current step's packet every 1 s; if a step runs past its
+    // ~6 s budget without its answer, fall back to the v3.14
+    // behaviour (truthful 32-byte RR every 5 s).
+    private fun checkHandshakeProgress() {
+        val now = System.currentTimeMillis()
+        var toSend: String? = null
+        synchronized(handshakeLock) {
+            when (handshakeState) {
+                HS_VDLY -> {
+                    if (now - handshakeStepStartedAt > HS_STEP_TIMEOUT_MS) {
+                        handshakeState = HS_FALLBACK
+                    } else if (now - vdlySentAt > HS_RETRY_MS) {
+                        toSend = "VDLY"
+                    }
+                }
+                HS_CVER -> {
+                    if (now - handshakeStepStartedAt > HS_STEP_TIMEOUT_MS) {
+                        handshakeState = HS_FALLBACK
+                    } else if (now - cverSentAt > HS_RETRY_MS) {
+                        toSend = "CVER"
+                    }
+                }
+            }
+        }
+        if (toSend == "VDLY") sendVdly() else if (toSend == "CVER") sendCver()
     }
 
     // Failure text for the no-audio timeout: report every stage,
@@ -1064,7 +1292,35 @@ class PrivateListeningSession(
             "48 kHz stereo"
         }
         val toc = if (payloadInspected) ", TOC config $tocConfig, frames/code $tocFrameCode" else ""
-        return "Private listening on — TV audio is playing on your phone (decoder config ${decoderConfigName(decoderConfigIndex)}; $fmt$toc)."
+        return "Private listening on — TV audio is playing on your phone (decoder config ${decoderConfigName(decoderConfigIndex)}; $fmt$toc). ${liveSummaryText()}"
+    }
+
+    // v3.15: running totals for the LIVE "on" / interim status —
+    // v3.14 never reached its failure status (it keeps
+    // restarting until the user stops it), so the user could
+    // not screenshot any numbers. The live status carries the
+    // diagnostics, so a mid-run screenshot is enough. Refreshed
+    // every 5 s while playing (receiveLoop) and on every retry.
+    private fun liveSummaryText(): String {
+        val ncli = if (tvNcliSeen) "yes" else "no"
+        val hs = when (handshakeState) {
+            HS_COMPLETE -> "complete"
+            HS_FALLBACK -> "fallback"
+            HS_CVER -> "wait-NCLI"
+            else -> "wait-XDLY"
+        }
+        val first = streamFirstSeq
+        val lossPart = if (first == null) {
+            "no RTP yet"
+        } else {
+            val expected = completedExpected + (streamHighestExtended - first + 1)
+            val received = completedReceived + streamPackets
+            val lost = (expected - received).coerceAtLeast(0)
+            val pct = if (expected > 0) lost * 100 / expected else 0
+            "lost ~$lost ($pct%)"
+        }
+        val retryPart = if (saoRetryCount > 0) ", retries: $saoRetryCount, resumed ${resumeCount}x" else ""
+        return "NCLI: $ncli ($hs), streams: $streamCount, packets: $rtpPackets, $lossPart$retryPart; ${rtcpStatsText()}; ${wsStatsText()}"
     }
 
     // v3.9: failure text for a stream that was playing and then
@@ -1137,7 +1393,7 @@ class PrivateListeningSession(
             saoRetryAt = now
             rtpResumedAfterRetry = false
             sendSetAudioOutputRaw()
-            onStatus("Private listening — audio stopped; asking the TV to resume…")
+            onStatus("Private listening — audio stopped; asking the TV to resume… ${liveSummaryText()}")
             return false
         }
         // Inside a resume window after an unanswered retry:
@@ -1236,12 +1492,23 @@ class PrivateListeningSession(
     // Report went out, and any send errors (previously swallowed
     // silently, so a broken send path looked identical to a TV
     // that ignores us).
+    // v3.15: also the RR cadence actually achieved (RRs sent /
+    // seconds of listening), the RTCP send socket's source
+    // port, and what arrived on 6971 (see rtcpRxText).
     private fun rtcpStatsText(): String {
         val rrAgo = if (lastRrSentAt > 0) {
             "${(System.currentTimeMillis() - lastRrSentAt) / 1000}s ago"
         } else {
             "never"
         }
+        val cadence = if (waitStartMs > 0 && rrSentCount > 0) {
+            val secs = ((System.currentTimeMillis() - waitStartMs) / 1000).coerceAtLeast(1)
+            val tenths = (rrSentCount * 10 / secs).toInt()
+            ", ${tenths / 10}.${tenths % 10}/s"
+        } else {
+            ""
+        }
+        val src = if (rtcpSendPort > 0) ", src :$rtcpSendPort" else ""
         val err = if (rtcpSendErrors > 0) {
             ", RTCP send errors: $rtcpSendErrors (last: $lastRtcpSendError)"
         } else {
@@ -1249,7 +1516,24 @@ class PrivateListeningSession(
         }
         // v3.13: NCLI is no longer sent (see header item 13), so
         // it is no longer counted here either.
-        return "RTCP sent: VDLY $vdlySentCount, CVER $cverSentCount, RR $rrSentCount (last $rrAgo)$err"
+        return "RTCP sent: VDLY $vdlySentCount, CVER $cverSentCount, RR $rrSentCount, empty $emptyRrSentCount$cadence (last $rrAgo$src)$err; ${rtcpRxText()}"
+    }
+
+    // v3.15: every RTCP packet type arriving on UDP 6971,
+    // counted — a TV BYE (PT 203) is the end-of-stream signal
+    // no reference watches for.
+    private fun rtcpRxText(): String {
+        val bye = if (lastByeAtMs > 0) {
+            ", last BYE ${(System.currentTimeMillis() - lastByeAtMs) / 1000}s ago"
+        } else {
+            ""
+        }
+        val other = if (rtcpRxRr + rtcpRxSdes + rtcpRxOther > 0) {
+            ", other PT: RR $rtcpRxRr/SDES $rtcpRxSdes/other $rtcpRxOther"
+        } else {
+            ""
+        }
+        return "RTCP rx: SR $rtcpRxSr, BYE $rtcpRxBye$bye, APP NCLI $rtcpRxAppNcli/XDLY $rtcpRxAppXdly/other $rtcpRxAppOther$other"
     }
 
     // v3.10: first packet's RTP header bytes + computed header
@@ -1498,6 +1782,52 @@ class PrivateListeningSession(
         return null
     }
 
+    // v3.15: after WS auth, ask the TV what it can do —
+    // specifically whether "mobile-sas" is listed among the
+    // audio destinations. Read-only: this never starts an SAS
+    // session (SAS is a much bigger build, and the
+    // swift-roku-sas code is GPL — which matters because the
+    // user plans to sell this app). The response is scanned
+    // for the "mobile-sas" string, so any JSON shape works; a
+    // missing reply leaves SAS unknown. At most ~2 s.
+    private fun queryDeviceCapabilities() {
+        val w = ws ?: return
+        try {
+            w.sendText("{\"request\":\"query-device-capabilities\",\"request-id\":\"2\"}")
+        } catch (e: Exception) {
+            sasStatus = "SAS: unknown (send failed)"
+            return
+        }
+        val deadline = System.currentTimeMillis() + 2000
+        while (running) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) break
+            val msg = try {
+                w.pollMessage(minOf(remaining, 500))
+            } catch (e: Exception) {
+                break
+            } ?: continue
+            if (msg.contains("param-challenge")) {
+                // Fresh challenge mid-query — answer it, as
+                // checkWsHealth does, rather than dropping it.
+                val ch = jsonString(msg, "param-challenge")
+                if (ch != null) {
+                    try {
+                        w.sendText(buildAuthJson(ch))
+                    } catch (e: Exception) {
+                    }
+                }
+                continue
+            }
+            if (jsonValue(msg, "response") == "query-device-capabilities") {
+                sasStatus = if (msg.contains("mobile-sas")) "SAS: available" else "SAS: not listed"
+                return
+            }
+            // Any other message is not our reply — keep waiting.
+        }
+        if (sasStatus == "SAS: unknown") sasStatus = "SAS: unknown (no reply)"
+    }
+
     private fun setAudioOutputJson(): String {
         val devname = "$phoneIp:$rtpPort:97:960"
         return "{\"request\":\"set-audio-output\",\"request-id\":\"1\"," +
@@ -1521,7 +1851,7 @@ class PrivateListeningSession(
     // TV for ending the stream.
     private fun wsStatsText(): String {
         val state = if (ws?.isAlive() == true) "open" else "closed"
-        return "WS: $state, pings $pingSentCount"
+        return "WS: $state, pings $pingSentCount; $sasStatus"
     }
 
     // v3.13: WebSocket heartbeat — ping the ecp-session every
@@ -1589,13 +1919,14 @@ class PrivateListeningSession(
 
     // RTCP APP packet (RFC 3550), always 16 bytes: V=2, PT=204,
     // length 3 words, SSRC 0, 4-char name, 4-byte big-endian data.
-    // Sent to the TV's RTCP port (5150) ONLY, from the UDP socket
-    // bound to port 6970.
+    // Sent to the TV's RTCP port (5150) ONLY, from the ephemeral
+    // RTCP send socket (v3.15 — was the UDP socket bound to
+    // port 6970; Roam sends from an ephemeral port).
     // v3.11: every send is counted and every failure recorded —
     // a broken send path used to look identical to a TV that
     // ignores us, because the exceptions were swallowed.
     private fun sendRtcpApp(name: String, data: Int) {
-        val s = udp
+        val s = udpRtcpSend ?: udp
         if (s == null) {
             rtcpSendErrors++
             lastRtcpSendError = "RTCP $name: no UDP socket"
@@ -1690,15 +2021,17 @@ class PrivateListeningSession(
         return fraction to lost.toInt()
     }
 
-    // Receiver Report to the TV's RTCP port only. v3.13: this is
-    // now the ONLY Receiver Report sender — the extra copy to
-    // the RTP source port (v3.11) is removed, exactly like
-    // RPListening, which sends to 5150 only. See header item 13.
+    // Receiver Report to the TV's RTCP port only. v3.13: the
+    // extra copy to the RTP source port (v3.11) is removed,
+    // exactly like RPListening, which sends to 5150 only. See
+    // header item 13. v3.15: this 32-byte truthful RR is now
+    // the FALLBACK keep-alive (see sendRrIfDue) — once NCLI
+    // completes the handshake, the empty 8-byte RR goes instead.
     // v3.11: the send is counted (and failures recorded) — see
     // rtcpStatsText. A null socket or a send exception used to
     // vanish silently.
     private fun sendReceiverReportTo5150() {
-        val s = udp
+        val s = udpRtcpSend ?: udp
         if (s == null) {
             rtcpSendErrors++
             lastRtcpSendError = "RR: no UDP socket"
@@ -1712,6 +2045,62 @@ class PrivateListeningSession(
         } catch (e: Exception) {
             rtcpSendErrors++
             lastRtcpSendError = "RR send failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    // v3.15: the EMPTY Receiver Report (Roam, once NCLI
+    // completes the handshake): 8 bytes, V=2, RC=0, PT=201,
+    // length 0, sender SSRC 0, no report blocks — exactly
+    // 80 C9 00 00 00 00 00 00. Sent every 1 s while the
+    // handshake is complete (see sendRrIfDue).
+    private fun buildEmptyReceiverReport(): ByteArray {
+        val pkt = ByteArray(8)
+        pkt[0] = 0x80.toByte() // V=2, RC=0
+        pkt[1] = 201.toByte() // PT=201 Receiver Report, length 0
+        return pkt
+    }
+
+    private fun sendEmptyReceiverReportTo5150() {
+        val s = udpRtcpSend ?: udp
+        if (s == null) {
+            rtcpSendErrors++
+            lastRtcpSendError = "empty RR: no UDP socket"
+            return
+        }
+        val pkt = buildEmptyReceiverReport()
+        try {
+            s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName(tvIp), RTCP_PORT))
+            rrSentCount++
+            emptyRrSentCount++
+            lastRrSentAt = System.currentTimeMillis()
+        } catch (e: Exception) {
+            rtcpSendErrors++
+            lastRtcpSendError = "empty RR send failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    // v3.15: the keep-alive RR, driven by handshake state. Once
+    // NCLI completes the handshake (Roam), the empty 8-byte RR
+    // goes every 1 s; if the handshake never completes, the
+    // v3.14 truthful 32-byte RR goes every 5 s. While the
+    // handshake is still waiting (VDLY/CVER steps), no RR —
+    // Roam sends none before NCLI.
+    private fun sendRrIfDue() {
+        if (rtpPackets == 0) return
+        val now = System.currentTimeMillis()
+        when (handshakeState) {
+            HS_COMPLETE -> {
+                if (now - lastRrAt > EMPTY_RR_INTERVAL_MS) {
+                    sendEmptyReceiverReportTo5150()
+                    lastRrAt = now
+                }
+            }
+            HS_FALLBACK -> {
+                if (now - lastRrAt > RR_INTERVAL_MS) {
+                    sendReceiverReportTo5150()
+                    lastRrAt = now
+                }
+            }
         }
     }
 
@@ -1890,7 +2279,9 @@ class PrivateListeningSession(
             try {
                 socket.receive(packet)
             } catch (e: SocketTimeoutException) {
-                checkHandshakeDue()
+                // v3.15: drive the sequential handshake (retries /
+                // fallback) from here as well as the packet path.
+                checkHandshakeProgress()
                 // v3.13: WebSocket heartbeat (see checkWsHeartbeat).
                 checkWsHeartbeat()
                 // v3.10: Receiver Reports are the keep-alive —
@@ -1899,13 +2290,9 @@ class PrivateListeningSession(
                 // path, so the moment RTP paused the keep-alive
                 // died exactly when it was needed most, and the
                 // TV could take the stream as abandoned.
-                // v3.13: RR to TV port 5150 only (see header
-                // item 13).
-                val nowRr = System.currentTimeMillis()
-                if (handshakeSent && rtpPackets > 0 && nowRr - lastRrAt > RR_INTERVAL_MS) {
-                    sendReceiverReportTo5150()
-                    lastRrAt = nowRr
-                }
+                // v3.15: which RR (and how often) is decided by
+                // handshake state — see sendRrIfDue.
+                sendRrIfDue()
                 // v3.12: drain decoder output and flush queued
                 // PCM even when no RTP arrives — the non-blocking
                 // drain costs nothing when the decoder has
@@ -1968,6 +2355,7 @@ class PrivateListeningSession(
             if (saoRetryCount > 0 && !rtpResumedAfterRetry) {
                 rtpResumedAfterRetry = true
                 resumeCount++
+                lastLiveStatusAt = System.currentTimeMillis()
                 onStatus(playingStatusText())
             }
             val csrcCount = b0 and 0x0F
@@ -2036,28 +2424,31 @@ class PrivateListeningSession(
                 ((buf[9].toInt() and 0xFF) shl 16) or
                 ((buf[10].toInt() and 0xFF) shl 8) or
                 (buf[11].toInt() and 0xFF)
-            // First RTP packet: the TV is streaming. Answer with
-            // VDLY (the TV's delay when known, else 500 ms),
-            // CVER ("0002"), then a Receiver Report — all to TV
-            // port 5150. maybeSendHandshake is a no-op if the
-            // handshake already went out after the TV's XDLY.
-            maybeSendHandshake()
+            // v3.15: the handshake is driven by startHandshake
+            // + checkHandshakeProgress + the 6971 listener — the
+            // first RTP packet needs no handshake action here.
             val payload = buf.copyOfRange(headerLen, len)
             // v3.8: record the first payload's bytes / TOC /
             // length stats (and length stats for every packet) —
             // the failure status reports them.
             inspectPayload(payload)
-            if (System.currentTimeMillis() - lastRrAt > RR_INTERVAL_MS) {
-                // v3.13: RR to TV port 5150 only (see header item 13).
-                sendReceiverReportTo5150()
-                lastRrAt = System.currentTimeMillis()
-                // v3.9: check the control connection while RTP is
-                // flowing too — the socket-timeout branch never
-                // runs when packets keep arriving.
+            // v3.15: the keep-alive RR is state-driven now (see
+            // sendRrIfDue) — empty 1 s once the handshake
+            // completes, truthful 5 s in fallback.
+            sendRrIfDue()
+            // v3.9: check the control connection while RTP is
+            // flowing too — the socket-timeout branch never runs
+            // when packets keep arriving. (Decoupled from the RR
+            // timer in v3.15: the empty RR ticks every 1 s, so
+            // the old RR-interval gate would have starved this
+            // check.)
+            if (System.currentTimeMillis() - lastWsCheckAt > RR_INTERVAL_MS) {
+                lastWsCheckAt = System.currentTimeMillis()
                 if (!checkWsHealth()) return
             }
             if (decodeAndPlay(payload, ts) && !gotAudio) {
                 gotAudio = true
+                lastLiveStatusAt = System.currentTimeMillis()
                 onStatus(playingStatusText())
             }
             // v3.8: the current decoder config has had its trial
@@ -2070,9 +2461,18 @@ class PrivateListeningSession(
             ) {
                 advanceDecoderConfig()
             }
-            checkHandshakeDue()
+            // v3.15: drive the sequential handshake (retries /
+            // fallback) from the packet path too.
+            checkHandshakeProgress()
             // v3.13: WebSocket heartbeat (see checkWsHeartbeat).
             checkWsHeartbeat()
+            // v3.15: refresh the live "on" status every 5 s
+            // while audio is flowing, so a mid-run screenshot
+            // carries the running totals.
+            if (gotAudio && System.currentTimeMillis() - lastLiveStatusAt > 5000) {
+                lastLiveStatusAt = System.currentTimeMillis()
+                onStatus(playingStatusText())
+            }
             // v3.9: RTP can keep flowing while the decode/playback
             // path has wedged — check the stall here too, since
             // the socket-timeout branch never runs then.
@@ -2548,6 +2948,12 @@ class PrivateListeningSession(
         } catch (e: Exception) {
         }
         udpRtcp = null
+        try {
+            udpRtcpSend?.close()
+        } catch (e: Exception) {
+        }
+        udpRtcpSend = null
+        rtcpSendPort = 0
         try {
             codec?.stop()
         } catch (e: Exception) {
