@@ -15,7 +15,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Roku Direct Remote"
+            android:text="Direct Remote for Roku TV"
             android:textColor="@color/text_primary"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -24,7 +24,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Philips Roku TV  •  No mirroring, direct to your TV"
+            android:text="Roku TV  •  No mirroring, direct to your TV"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
@@ -550,7 +550,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v3.20"
+                    android:text="Direct Remote for Roku TV  •  v3.21"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
