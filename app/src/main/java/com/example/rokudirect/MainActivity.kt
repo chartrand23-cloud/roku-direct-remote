@@ -66,6 +66,9 @@ class MainActivity : AppCompatActivity() {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val peers = mutableListOf<WifiP2pDevice>()
+    // v3.23: the peer picker dialog — kept so a refresh dismisses the
+    // old one instead of stacking a new dialog on top of it.
+    private var peerPickerDialog: AlertDialog? = null
     // v1.7 Voice control
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -415,9 +418,17 @@ class MainActivity : AppCompatActivity() {
         val names = peers.map {
             "${it.deviceName}  [${it.deviceAddress}] status=${it.status}"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        // v3.23: the peer list refreshes on every status change (a tap
+        // flips the peer to INVITED), and the old code opened a fresh
+        // dialog each time — stacking pop-ups. Dismiss the old one
+        // first, and close it as soon as a peer is tapped.
+        peerPickerDialog?.dismiss()
+        peerPickerDialog = AlertDialog.Builder(this)
             .setTitle("Tap the TV to connect")
-            .setItems(names) { _, which -> connectTo(peers[which]) }
+            .setItems(names) { _, which ->
+                peerPickerDialog?.dismiss()
+                connectTo(peers[which])
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
