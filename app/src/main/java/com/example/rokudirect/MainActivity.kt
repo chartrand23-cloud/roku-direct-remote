@@ -329,9 +329,15 @@ class MainActivity : AppCompatActivity() {
         // v3.17: hear the private-listening service's status
         // broadcasts, and sync the headphones button with
         // whether the service is actually running.
-        registerReceiver(
+        // v3.18: must use ContextCompat with RECEIVER_NOT_EXPORTED —
+        // the plain 2-arg registerReceiver throws SecurityException
+        // on Android 14+ for our own custom broadcast action, which
+        // crashed the app on open in v3.17.
+        ContextCompat.registerReceiver(
+            this,
             plStatusReceiver,
-            IntentFilter(PrivateListeningService.ACTION_PL_STATUS)
+            IntentFilter(PrivateListeningService.ACTION_PL_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
         updatePrivateListeningButton(PrivateListeningService.isRunning)
     }
