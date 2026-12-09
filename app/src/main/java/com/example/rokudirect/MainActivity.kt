@@ -26,6 +26,7 @@ import android.view.WindowManager
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -67,7 +68,21 @@ class MainActivity : AppCompatActivity() {
     private var speechRecognizer: SpeechRecognizer? = null
 
     // v3.5 Private listening (real audio)
-    @Volatile private var privateListening: PrivateListeningSession? = null
+    // v3.17: the session is owned by PrivateListeningService
+    // (a foreground service), not by this activity — see
+    // togglePrivateListening below. This receiver hears the
+    // service's status broadcasts so the status line and the
+    // headphones button stay in sync while it runs.
+    private val plStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != PrivateListeningService.ACTION_PL_STATUS) return
+            val running = intent.getBooleanExtra(
+                PrivateListeningService.EXTRA_PL_RUNNING, false)
+            val text = intent.getStringExtra(PrivateListeningService.EXTRA_PL_STATUS)
+            if (text != null) setStatus(text)
+            updatePrivateListeningButton(running)
+        }
+    }
 
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
@@ -259,14 +274,14 @@ class MainActivity : AppCompatActivity() {
         // the volume controls: mic = voice, keyboard = type to the TV.
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
-        findViewById<Button>(R.id.voiceIconButton).setOnClickListener { startVoice() }
+        findViewById<ImageButton>(R.id.voiceIconButton).setOnClickListener { startVoice() }
         // v3.5: headphones button — toggles REAL private listening
         // (TV audio on the phone, see togglePrivateListening below).
         // If the TV does not support it, the status says so honestly.
-        findViewById<Button>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
+        findViewById<ImageButton>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
         // v3.0: the keyboard button is now a toggle — tap again to
         // hide the typing box and put the phone keyboard away.
-        findViewById<Button>(R.id.keyboardIconButton).setOnClickListener {
+        findViewById<ImageButton>(R.id.keyboardIconButton).setOnClickListener {
             val input = findViewById<EditText>(R.id.keyboardInput)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             if (input.visibility == View.VISIBLE) {
@@ -311,15 +326,32 @@ class MainActivity : AppCompatActivity() {
             addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
         }
         registerReceiver(receiver, filter)
+        // v3.17: hear the private-listening service's status
+        // broadcasts, and sync the headphones button with
+        // whether the service is actually running.
+        registerReceiver(
+            plStatusReceiver,
+            IntentFilter(PrivateListeningService.ACTION_PL_STATUS)
+        )
+        updatePrivateListeningButton(PrivateListeningService.isRunning)
     }
 
     override fun onPause() {
         super.onPause()
         unregisterReceiver(receiver)
-                           }
+        try {
+            unregisterReceiver(plStatusReceiver)
+        } catch (e: IllegalArgumentException) {
+            // Was never registered (onResume did not run) — fine.
+        }
+    }
 
     override fun onDestroy() {
-        privateListening?.stop()
+        // v3.17: the private-listening service is NOT stopped
+        // here — it outlives the activity by design, so
+        // rotating the phone (or the system recreating the
+        // activity) does not kill the audio. Stop it with the
+        // headphones button or the notification's Stop action.
         speechRecognizer?.destroy()
         super.onDestroy()
         stopServers()
@@ -680,7 +712,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindKey(buttonId: Int, key: String) {
-        findViewById<Button>(buttonId).setOnClickListener { sendKey(key) }
+        // v3.17: View, not Button — the icon-only buttons are
+        // ImageButtons now (same click behaviour, centred icon).
+        findViewById<View>(buttonId).setOnClickListener { sendKey(key) }
     }
 
     private fun sendKey(key: String) {
@@ -699,12 +733,23 @@ class MainActivity : AppCompatActivity() {
     // set-audio-output is accepted (the TV shows its headphone
     // icon) but no RTP arrived, so v3.6 tries Roam's NCLI-first
     // flow. Only a real test on the TV proves it.
+    // v3.17: the headphones button shows whether private
+    // listening is on — purple while listening, dark grey
+    // when off. Called when the service starts/stops, when
+    // it ends on its own (via the status broadcast), and in
+    // onResume to sync with the service's real state.
+    private fun updatePrivateListeningButton(listening: Boolean) {
+        findViewById<ImageButton>(R.id.privateListeningButton)
+            .setBackgroundResource(
+                if (listening) R.drawable.btn_primary else R.drawable.btn_dark
+            )
+    }
+
     private fun togglePrivateListening() {
-        val current = privateListening
-        if (current != null) {
-            privateListening = null
-            current.stop()
+        if (PrivateListeningService.isRunning) {
+            stopService(Intent(this, PrivateListeningService::class.java))
             setStatus("Private listening stopped.")
+            updatePrivateListeningButton(false)
             return
         }
         val ip = targetIp ?: ipField.text?.toString()?.trim()
@@ -736,16 +781,14 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { setStatus("Couldn't find this phone's IP — turn the hotspot on and try again.") }
                 return@execute
             }
-            if (privateListening != null) return@execute
-            var session: PrivateListeningSession? = null
-            session = PrivateListeningSession(
-                ip,
-                phoneIp,
-                { text -> runOnUiThread { setStatus(text) } },
-                { if (privateListening === session) privateListening = null }
-            )
-            privateListening = session
-            session.start()
+            if (PrivateListeningService.isRunning) return@execute
+            // v3.17: the session now lives in the foreground
+            // service, not in this activity — it keeps playing
+            // with the screen off / locked.
+            runOnUiThread {
+                PrivateListeningService.start(this, ip, phoneIp)
+                updatePrivateListeningButton(true)
+            }
         }
     }
     // ---- v2.0 Keyboard / Voice -----------------------------------------

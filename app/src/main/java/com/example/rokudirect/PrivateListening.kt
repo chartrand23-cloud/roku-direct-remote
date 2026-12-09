@@ -1,6 +1,9 @@
 package com.example.rokudirect
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
@@ -658,6 +661,7 @@ internal class EcpWebSocket(private val host: String, private val port: Int = 80
 // never block while audio is streaming. Callbacks run on the
 // session thread — the caller must hop to the UI thread itself.
 class PrivateListeningSession(
+    private val context: Context,
     private val tvIp: String,
     private val phoneIp: String,
     private val onStatus: (String) -> Unit,
@@ -669,14 +673,16 @@ class PrivateListeningSession(
         private const val RTCP_PORT = 5150 // RTCP port observed in Roam's capture
         private const val RTCP_LISTEN_PORT = 6971 // TV's NCLI/XDLY replies arrive here
         // v3.15: Roam's sequential RTCP handshake (see file
-        // header item 15): VDLY 600000 µs, wait for XDLY
-        // echoing 600000, then CVER as integer 2, wait for
+        // header item 15): VDLY 500000 µs, wait for XDLY
+        // echoing 500000, then CVER as integer 2, wait for
         // NCLI, then the empty 8-byte RR every 1 s. Each step
         // retries every 1 s for up to ~6 s; if the handshake
         // never completes, fall back to the v3.14 behaviour
         // (truthful 32-byte RR every 5 s). Audio never waits
         // on the handshake.
-        private const val VDLY_US = 600000
+        // v3.17: VDLY was 600000 µs — the audio trailed the
+        // picture very slightly, so 500000 µs is the new value.
+        private const val VDLY_US = 500000
         private const val HS_STEP_TIMEOUT_MS = 6_000L
         private const val HS_RETRY_MS = 1_000L
         private const val EMPTY_RR_INTERVAL_MS = 1_000L
@@ -742,7 +748,27 @@ class PrivateListeningSession(
     private var ws: EcpWebSocket? = null
     private var udp: DatagramSocket? = null
     private var codec: MediaCodec? = null
-    private var track: AudioTrack? = null
+    @Volatile private var track: AudioTrack? = null
+    // v3.17: audio focus — pause the AudioTrack when a call (or
+    // another app) takes focus, resume when it comes back. The
+    // TV session keeps running, so a short call does not kill
+    // the stream. No telephony permission: focus alone covers
+    // calls. The listener runs on the main thread; AudioTrack
+    // pause/play are thread-safe, and writes are non-blocking,
+    // so a paused track cannot stall the receive loop.
+    private val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val focusRequest: AudioFocusRequest =
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener { change -> onAudioFocusChange(change) }
+            .build()
+    @Volatile private var focusPaused = false
     private var currentChannels = 2
     private var currentRate = SAMPLE_RATE
     // v3.9: the decoder's REPORTED output format and the track's
@@ -964,6 +990,45 @@ class PrivateListeningSession(
     private val pcmQueue = ArrayDeque<Pair<ByteArray, Int>>()
     private var pcmQueuedBytes = 0
 
+    // v3.17: request audio focus for the session. A failed
+    // request is not fatal — the session still works, the
+    // audio just will not auto-pause on a call.
+    private fun requestAudioFocus() {
+        try {
+            audioManager.requestAudioFocus(focusRequest)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            audioManager.abandonAudioFocusRequest(focusRequest)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun onAudioFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusPaused = true
+                try {
+                    track?.pause()
+                } catch (e: Exception) {
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                focusPaused = false
+                try {
+                    track?.play()
+                } catch (e: Exception) {
+                }
+            }
+            // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK is ignored:
+            // it is for notifications, not calls — keep playing.
+        }
+    }
+
     fun start() {
         if (running) return
         running = true
@@ -995,6 +1060,10 @@ class PrivateListeningSession(
 
     private fun runSession() {
         try {
+            // v3.17: take audio focus before anything plays, so
+            // an incoming call pauses the track (see
+            // onAudioFocusChange). The session keeps running.
+            requestAudioFocus()
             val port = bindUdp()
             if (port < 0) {
                 fail("couldn't open a UDP port for audio")
@@ -1020,8 +1089,8 @@ class PrivateListeningSession(
                 return
             }
             // v3.15: sequential RTCP handshake (see file header
-            // item 15) — VDLY 600000 µs first, then wait for
-            // XDLY echoing 600000, then CVER as integer 2, wait
+            // item 15) — VDLY 500000 µs first, then wait for
+            // XDLY echoing 500000, then CVER as integer 2, wait
             // for NCLI. Audio never waits on it: RTP flows and
             // plays while the handshake proceeds.
             waitStartMs = System.currentTimeMillis()
@@ -1162,8 +1231,8 @@ class PrivateListeningSession(
 
     // --- v3.15: sequential RTCP handshake (see file header
     // item 15) -------------------------------------------------------
-    // Roam's exact sequence: VDLY 600000 µs -> wait for XDLY
-    // echoing 600000 -> CVER as integer 2 -> wait for NCLI ->
+    // Roam's exact sequence: VDLY 500000 µs -> wait for XDLY
+    // echoing 500000 -> CVER as integer 2 -> wait for NCLI ->
     // empty 8-byte RR every 1 s. Each step retries every 1 s
     // for up to ~6 s; if the handshake never completes, the
     // session falls back to the v3.14 behaviour (truthful
@@ -1173,7 +1242,7 @@ class PrivateListeningSession(
     // the receive loop (checkHandshakeProgress) plus the 6971
     // listener thread (onXdlyArrived / onNcliArrived).
 
-    // Start the handshake: VDLY 600000 µs to TV:5150. Called
+    // Start the handshake: VDLY 500000 µs to TV:5150. Called
     // once, right after set-audio-output (runSession).
     private fun startHandshake() {
         synchronized(handshakeLock) {
@@ -1183,7 +1252,7 @@ class PrivateListeningSession(
         sendVdly()
     }
 
-    // (Re-)send VDLY 600000 µs. Records the send time for the
+    // (Re-)send VDLY 500000 µs. Records the send time for the
     // 1 s retry timer.
     private fun sendVdly() {
         vdlySentAt = System.currentTimeMillis()
@@ -1201,7 +1270,7 @@ class PrivateListeningSession(
     }
 
     // TV's XDLY arrived on 6971. In the VDLY step, only an
-    // echo of exactly 600000 advances the handshake (Roam);
+    // echo of exactly 500000 advances the handshake (Roam);
     // any other value means the TV answered but did not echo
     // ours, so re-send VDLY and keep waiting inside the step
     // budget.
@@ -2256,6 +2325,14 @@ class PrivateListeningSession(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         t.play()
+        // v3.17: if focus was lost before the track existed
+        // (a call came in while connecting), stay paused.
+        if (focusPaused) {
+            try {
+                t.pause()
+            } catch (e: Exception) {
+            }
+        }
         track = t
         trackRate = rate
         trackChannels = ch
@@ -2967,6 +3044,8 @@ class PrivateListeningSession(
     }
 
     private fun cleanup() {
+        // v3.17: give audio focus back on every exit path.
+        abandonAudioFocus()
         try {
             ws?.close()
         } catch (e: Exception) {
