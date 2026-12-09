@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.rokudirect"
         minSdk = 26
         targetSdk = 34
-                versionCode = 36
-                versionName = "3.24"
+                versionCode = 37
+                versionName = "3.25"
     }
     buildTypes {
         release {
