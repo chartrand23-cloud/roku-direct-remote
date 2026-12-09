@@ -501,8 +501,25 @@ class MainActivity : AppCompatActivity() {
                 return@execute
             }
             val myAddr = target.localIp.hostAddress ?: "?"
+            // v3.27: the TV is the group owner and runs DHCP, so it
+            // hands the phone an address on ITS subnet — on this TV
+            // 172.29.243.x, not the usual 192.168.49.x. The TV itself
+            // is almost certainly the .1 of that subnet (also the DHCP
+            // server when the framework exposes one), so try that
+            // first. The 192.168.49 guesses stay as fallbacks.
+            val gateway = gatewayOf(target.localIp)
+            val dhcpServer = try {
+                target.network?.let {
+                    (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                        .getLinkProperties(it)?.dhcpServerAddress?.hostAddress
+                }
+            } catch (e: Exception) {
+                null
+            }
             val candidates = listOfNotNull(
                 groupOwnerIp,
+                dhcpServer,
+                gateway,
                 "192.168.49.1",
                 "192.168.49.2",
                 ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -529,6 +546,14 @@ class MainActivity : AppCompatActivity() {
                     "direct link.")
             }
         }
+    }
+
+    /** The .1 of the same subnet as the given address — the group
+     *  owner's address when the TV runs DHCP for the direct link. */
+    private fun gatewayOf(ip: InetAddress): String? {
+        val parts = ip.hostAddress?.split(".") ?: return null
+        if (parts.size != 4) return null
+        return "${parts[0]}.${parts[1]}.${parts[2]}.1"
     }
 
     /** What the probe sends its traffic over: the phone's address on
