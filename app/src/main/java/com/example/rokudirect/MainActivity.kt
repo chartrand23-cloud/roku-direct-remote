@@ -96,12 +96,6 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
 
-    // v3.22: the Wi-Fi Direct network, when the test below binds to
-    // it. Plain sockets always use the default network (hotspot /
-    // mobile data), which is why the v1.9 direct-link attempt never
-    // worked — the traffic never went over the direct link.
-    @Volatile private var p2pNetwork: Network? = null
-
     // ---- Play Movie (v2) --------------------------------------------------
     // No new Gradle dependencies: the HTTP + DLNA servers below are pure
     // Java/Kotlin stdlib, so there is nothing extra for GitHub Actions
@@ -449,6 +443,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun connectTo(device: WifiP2pDevice) {
         if (!hasP2pPermission()) return
+        // v3.26: if the TV is already connected, a second connect()
+        // does nothing — no state change, so the connection listener
+        // never fires and the probe never runs. Go straight to the
+        // connection info, which hands the formed group to probe().
+        if (device.status == WifiP2pDevice.CONNECTED) {
+            setStatus("Already connected to ${device.deviceName} — probing...")
+            manager.requestConnectionInfo(channel, connectionListener)
+            return
+        }
         val config = WifiP2pConfig().apply {
             deviceAddress = device.deviceAddress
             wps.setup = WpsInfo.PBC
@@ -473,128 +476,181 @@ class MainActivity : AppCompatActivity() {
     // isRoku()/post() use the default network, so traffic to
     // 192.168.49.x went out over mobile data ("from /192.0.0.4 ...
     // Target unreachable"). This version first grabs the Wi-Fi
-    // Direct network and sends every probe through it, then proves
+    // Direct link and sends every probe through it, then proves
     // the link with a real keypress.
+    //
+    // v3.26: the link formed by DeX does not always show up as a
+    // framework Network, so findP2pNetwork() missed it. The probe
+    // now finds the link by its network interface instead — a p2p*
+    // interface, or any interface holding a 192.168.49.x address —
+    // and sends the HTTP over a socket bound to that address when
+    // no Network object is available.
     private fun probe() {
-        setStatus("Direct-link test: getting the Wi-Fi Direct network...")
-        findP2pNetwork { net ->
-            p2pNetwork = net
-            if (net == null) {
+        setStatus("Direct-link test: looking for the Wi-Fi Direct link...")
+        executor.execute {
+            val target = findP2pTarget()
+            if (target == null) {
                 runOnUiThread {
-                    setStatus("No Wi-Fi Direct network found. Turn the " +
-                        "mirror (DeX) on first, then test again — or wait " +
-                        "while the app discovers the TV directly.")
+                    setStatus("No Wi-Fi Direct link found. Interfaces I can " +
+                        "see: ${describeInterfaces()}. Turn the mirror " +
+                        "(DeX) on first, then test again — or wait while " +
+                        "the app discovers the TV directly.")
                     pickingPeer = true
                     discover()
                 }
-                return@findP2pNetwork
+                return@execute
             }
-            val myAddrs = linkAddressesOf(net)
+            val myAddr = target.localIp.hostAddress ?: "?"
             val candidates = listOfNotNull(
                 groupOwnerIp,
                 "192.168.49.1",
                 "192.168.49.2",
                 ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ).distinct()
-            executor.execute {
-                for (ip in candidates) {
-                    if (isRokuOn(ip, net)) {
-                        targetIp = ip
-                        val code = postOn("/keypress/VolumeUp", ip, net)
-                        runOnUiThread {
-                            setStatus("DIRECT LINK WORKS — Roku answered at " +
-                                "$ip:8060 (this phone's direct address: " +
-                                "$myAddrs). Test keypress VolumeUp returned " +
-                                "HTTP $code. Watch the TV volume.")
-                            toast("Direct link works: $ip")
-                            disconnectP2p()
-                        }
-                        return@execute
+            for (ip in candidates) {
+                if (isRokuOn(ip, target)) {
+                    targetIp = ip
+                    val code = postOn("/keypress/VolumeUp", ip, target)
+                    runOnUiThread {
+                        setStatus("DIRECT LINK WORKS — Roku answered at " +
+                            "$ip:8060 (this phone's direct address: " +
+                            "$myAddr). Test keypress VolumeUp returned " +
+                            "HTTP $code. Watch the TV volume.")
+                        toast("Direct link works: $ip")
                     }
+                    return@execute
                 }
-                runOnUiThread {
-                    setStatus("Direct link is up (this phone: $myAddrs) but " +
-                        "no Roku answered on port 8060 at: " +
-                        candidates.joinToString(", ") +
-                        ". The TV does not expose remote control on the " +
-                        "direct link.")
-                    disconnectP2p()
-                }
+            }
+            runOnUiThread {
+                setStatus("Direct link is up (this phone: $myAddr) but " +
+                    "no Roku answered on port 8060 at: " +
+                    candidates.joinToString(", ") +
+                    ". The TV does not expose remote control on the " +
+                    "direct link.")
             }
         }
     }
 
-    /** End the direct connection so the TV leaves its "Starting
-     *  video" screen and goes back to normal. The probe result
-     *  stays on screen: the connection listener no longer
-     *  overwrites it once a group has formed. */
-    private fun disconnectP2p() {
-        if (!hasP2pPermission()) return
-        manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() {}
-            override fun onFailure(reason: Int) {}
-        })
-    }
+    /** What the probe sends its traffic over: the phone's address on
+     *  the direct link, plus the framework Network when one exists. */
+    private data class P2pTarget(val localIp: InetAddress, val network: Network?)
 
-    /** Find the Wi-Fi Direct network: the one already up (mirror on).
-     *  Android has no TRANSPORT_WIFI_P2P constant — a P2P group shows
-     *  up as an ordinary Wi-Fi network, so the reliable tell is the
-     *  interface name: p2p0 (or p2p-p2p0-0). Calls back with null
-     *  when there is no direct link up yet. */
-    private fun findP2pNetwork(done: (Network?) -> Unit) {
+    /** Find the direct link: first as a framework Network (interface
+     *  p2p*, or holding a 192.168.49.x address), then as a raw network
+     *  interface — the DeX-formed group is not always exposed as a
+     *  Network. Null when no direct link is up. */
+    private fun findP2pTarget(): P2pTarget? {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         for (n in cm.allNetworks) {
-            val iface = cm.getLinkProperties(n)?.interfaceName ?: ""
-            if (iface.startsWith("p2p")) {
-                done(n)
-                return
+            val lp = cm.getLinkProperties(n) ?: continue
+            val iface = lp.interfaceName ?: ""
+            val addrs = lp.linkAddresses.mapNotNull { it.address }
+                .filterIsInstance<Inet4Address>()
+            val local = addrs.firstOrNull() ?: continue
+            if (iface.startsWith("p2p") ||
+                addrs.any { it.hostAddress?.startsWith("192.168.49.") == true }) {
+                return P2pTarget(local, n)
             }
         }
-        done(null)
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces.hasMoreElements()) {
+                val ni = ifaces.nextElement()
+                val addrs = ni.inetAddresses.asSequence()
+                    .filterIsInstance<Inet4Address>().toList()
+                val local = addrs.firstOrNull() ?: continue
+                if (ni.name.startsWith("p2p") ||
+                    addrs.any { it.hostAddress?.startsWith("192.168.49.") == true }) {
+                    return P2pTarget(local, null)
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return null
     }
 
-    private fun linkAddressesOf(net: Network): String {
+    /** One-line list of the phone's network interfaces and their IPv4
+     *  addresses, for the "no link found" message. */
+    private fun describeInterfaces(): String {
         return try {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            cm.getLinkProperties(net)?.linkAddresses
-                ?.joinToString(", ") { it.address.hostAddress ?: "?" }
-                ?: "unknown"
+            NetworkInterface.getNetworkInterfaces().asSequence()
+                .map { ni ->
+                    ni.name + ":" + ni.inetAddresses.asSequence()
+                        .filterIsInstance<Inet4Address>()
+                        .joinToString(",") { it.hostAddress ?: "?" }
+                }
+                .joinToString(" | ")
+                .ifEmpty { "none" }
         } catch (e: Exception) {
             "unknown"
         }
     }
 
-    /** device-info check sent through the given network, not the default. */
-    private fun isRokuOn(ip: String, net: Network?): Boolean {
-        return try {
-            val url = URL("http://$ip:8060/query/device-info")
-            val conn = (net?.openConnection(url) ?: url.openConnection())
-                as HttpURLConnection
-            conn.connectTimeout = 2500
-            conn.readTimeout = 2500
-            conn.requestMethod = "GET"
-            val body = conn.inputStream.bufferedReader().readText()
-            conn.responseCode == 200 && body.contains("device-info")
-        } catch (e: Exception) {
-            false
+    /** device-info check sent over the direct link, not the default. */
+    private fun isRokuOn(ip: String, target: P2pTarget): Boolean {
+        return if (target.network != null) {
+            try {
+                val url = URL("http://$ip:8060/query/device-info")
+                val conn = target.network.openConnection(url) as HttpURLConnection
+                conn.connectTimeout = 2500
+                conn.readTimeout = 2500
+                conn.requestMethod = "GET"
+                val body = conn.inputStream.bufferedReader().readText()
+                conn.responseCode == 200 && body.contains("device-info")
+            } catch (e: Exception) {
+                false
+            }
+        } else {
+            val (code, body) = httpRaw(ip, "GET", "/query/device-info", target.localIp)
+            code == 200 && body.contains("device-info")
         }
     }
 
-    /** One keypress sent through the given network. Returns the HTTP
-     *  code, or -1 when the connection itself failed. */
-    private fun postOn(path: String, ip: String, net: Network?): Int {
+    /** One keypress sent over the direct link. Returns the HTTP code,
+     *  or -1 when the connection itself failed. */
+    private fun postOn(path: String, ip: String, target: P2pTarget): Int {
+        return if (target.network != null) {
+            try {
+                val url = URL("http://$ip:8060$path")
+                val conn = target.network.openConnection(url) as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.outputStream.use { it.write(ByteArray(0)) }
+                conn.responseCode
+            } catch (e: Exception) {
+                -1
+            }
+        } else {
+            httpRaw(ip, "POST", path, target.localIp).first
+        }
+    }
+
+    /** Plain HTTP over a socket bound to the direct link's address.
+     *  Used when the framework exposes no Network for the link (as
+     *  with a DeX-formed group). Returns (status code, body). */
+    private fun httpRaw(
+        ip: String,
+        method: String,
+        path: String,
+        localIp: InetAddress
+    ): Pair<Int, String> {
         return try {
-            val url = URL("http://$ip:8060$path")
-            val conn = (net?.openConnection(url) ?: url.openConnection())
-                as HttpURLConnection
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.outputStream.use { it.write(ByteArray(0)) }
-            conn.responseCode
+            val sock = Socket()
+            sock.bind(InetSocketAddress(localIp, 0))
+            sock.connect(InetSocketAddress(ip, 8060), 3000)
+            sock.soTimeout = 3000
+            val req = "$method $path HTTP/1.1\r\n" +
+                "Host: $ip:8060\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            sock.getOutputStream().write(req.toByteArray(Charsets.UTF_8))
+            val body = sock.getInputStream().bufferedReader().readText()
+            sock.close()
+            val code = Regex("HTTP/1\\.1 (\\d+)").find(body)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+            code to body
         } catch (e: Exception) {
-            -1
+            -1 to ""
         }
     }
 
