@@ -10,8 +10,6 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
@@ -496,33 +494,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Find the Wi-Fi Direct network: the one already up (mirror on),
-     *  or wait briefly for one to appear. Calls back with null when
-     *  there is none after ~15 s. */
+    /** Find the Wi-Fi Direct network: the one already up (mirror on).
+     *  Android has no TRANSPORT_WIFI_P2P constant — a P2P group shows
+     *  up as an ordinary Wi-Fi network, so the reliable tell is the
+     *  interface name: p2p0 (or p2p-p2p0-0). Calls back with null
+     *  when there is no direct link up yet. */
     private fun findP2pNetwork(done: (Network?) -> Unit) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        var called = false
-        val safeDone: (Network?) -> Unit = { n ->
-            if (!called) { called = true; done(n) }
-        }
         for (n in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(n)
-            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_P2P) == true) {
-                safeDone(n)
+            val iface = cm.getLinkProperties(n)?.interfaceName ?: ""
+            if (iface.startsWith("p2p")) {
+                done(n)
                 return
             }
         }
-        val req = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_P2P)
-            .build()
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                cm.unregisterNetworkCallback(this)
-                safeDone(network)
-            }
-            override fun onUnavailable() { safeDone(null) }
-        }
-        cm.requestNetwork(req, cb, 15000)
+        done(null)
     }
 
     private fun linkAddressesOf(net: Network): String {
