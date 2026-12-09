@@ -214,7 +214,7 @@
                 <Button android:id="@+id/selectButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
-                    android:background="@drawable/btn_circle"
+                    android:background="@drawable/btn_dark"
                     android:text="OK" android:textAllCaps="false"
                     android:textColor="@color/text_primary" android:textSize="18sp"
                     android:textStyle="bold" />
@@ -246,25 +246,28 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:orientation="horizontal">
-                <Button android:id="@+id/rewindButton" android:layout_width="0dp"
+                <ImageButton android:id="@+id/rewindButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Rewind"
-                    android:drawableTop="@drawable/ic_rewind"
-                    android:drawableTint="@color/roku_accent" />
-                <Button android:id="@+id/playButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_rewind"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
+                <ImageButton android:id="@+id/playButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
-                    android:background="@drawable/btn_primary"
+                    android:background="@drawable/btn_dark"
                     android:contentDescription="Play / Pause"
-                    android:drawableTop="@drawable/ic_play_pause"
-                    android:drawableTint="@color/roku_accent" />
-                <Button android:id="@+id/forwardButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_play_pause"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
+                <ImageButton android:id="@+id/forwardButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Fast forward"
-                    android:drawableTop="@drawable/ic_fast_forward"
-                    android:drawableTint="@color/roku_accent" />
+                    android:src="@drawable/ic_fast_forward"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
             </LinearLayout>
 
             <!-- v3.1: the two physical-remote buttons that were missing:
@@ -274,19 +277,21 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
-                <Button android:id="@+id/replayButton" android:layout_width="0dp"
+                <ImageButton android:id="@+id/replayButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Instant replay"
-                    android:drawableTop="@drawable/ic_replay"
-                    android:drawableTint="@color/roku_accent" />
-                <Button android:id="@+id/optionsButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_replay"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
+                <ImageButton android:id="@+id/optionsButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Options"
-                    android:drawableTop="@drawable/ic_star"
-                    android:drawableTint="@color/roku_accent" />
+                    android:src="@drawable/ic_star"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
             </LinearLayout>
 
             <LinearLayout
@@ -294,25 +299,28 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
-                <Button android:id="@+id/volDownButton" android:layout_width="0dp"
+                <ImageButton android:id="@+id/volDownButton" android:layout_width="0dp"
                     android:layout_height="48dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Volume down"
-                    android:drawableTop="@drawable/ic_volume_down"
-                    android:drawableTint="@color/accent_teal" />
-                <Button android:id="@+id/muteButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_volume_down"
+                    android:scaleType="center"
+                    android:tint="@color/accent_teal" />
+                <ImageButton android:id="@+id/muteButton" android:layout_width="0dp"
                     android:layout_height="48dp" android:layout_weight="1"
                     android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Mute"
-                    android:drawableTop="@drawable/ic_volume_mute"
-                    android:drawableTint="@color/accent_teal" />
-                <Button android:id="@+id/volUpButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_volume_mute"
+                    android:scaleType="center"
+                    android:tint="@color/accent_teal" />
+                <ImageButton android:id="@+id/volUpButton" android:layout_width="0dp"
                     android:layout_height="48dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Volume up"
-                    android:drawableTop="@drawable/ic_volume_up"
-                    android:drawableTint="@color/accent_teal" />
+                    android:src="@drawable/ic_volume_up"
+                    android:scaleType="center"
+                    android:tint="@color/accent_teal" />
             </LinearLayout>
 
             <!-- v2.0: small voice / keyboard icon buttons under the volume controls. -->
@@ -321,26 +329,29 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
-                <Button android:id="@+id/voiceIconButton" android:layout_width="0dp"
+                <ImageButton android:id="@+id/voiceIconButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Voice control"
-                    android:drawableTop="@drawable/ic_mic"
-                    android:drawableTint="@color/roku_accent" />
-                <Button android:id="@+id/keyboardIconButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_mic"
+                    android:scaleType="center"
+                    android:tint="@color/roku_accent" />
+                <ImageButton android:id="@+id/keyboardIconButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Keyboard"
-                    android:drawableTop="@drawable/ic_keyboard"
-                    android:drawableTint="@color/accent_teal" />
-                <Button android:id="@+id/privateListeningButton" android:layout_width="0dp"
+                    android:src="@drawable/ic_keyboard"
+                    android:scaleType="center"
+                    android:tint="@color/accent_teal" />
+                <ImageButton android:id="@+id/privateListeningButton" android:layout_width="0dp"
                     android:layout_height="44dp" android:layout_weight="1"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/btn_dark"
                     android:contentDescription="Private listening"
-                    android:drawableTop="@drawable/ic_headphones"
-                    android:drawableTint="@color/accent_teal" />
+                    android:src="@drawable/ic_headphones"
+                    android:scaleType="center"
+                    android:tint="@color/accent_teal" />
             </LinearLayout>
 
             <LinearLayout
@@ -528,7 +539,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="To skip further: tap ◀ or ▶ in the Remote section above while playing — that pauses and shows key-frames to scrub through — then tap OK to resume from there."
+                android:text="While a movie is playing: Rev and Fwd in the Remote section above seek through it, and Play pauses and resumes it."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -539,7 +550,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Roku Direct Remote  •  v3.16"
+                    android:text="Roku Direct Remote  •  v3.17"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
