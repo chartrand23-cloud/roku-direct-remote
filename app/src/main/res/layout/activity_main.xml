@@ -130,6 +130,19 @@
             android:textAllCaps="false"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
+
+        <!-- v3.22: direct-link test — tries the TV over Wi-Fi Direct
+             with no hotspot and no home Wi-Fi. -->
+        <Button
+            android:id="@+id/testDirectLinkButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/btn_dark"
+            android:text="Test direct link (Wi-Fi Direct)"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
         </LinearLayout>
 
         <!-- Remote -->
@@ -550,7 +563,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Direct Remote for Roku TV  •  v3.21"
+                    android:text="Direct Remote for Roku TV  •  v3.22"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
