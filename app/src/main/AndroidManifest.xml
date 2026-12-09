@@ -19,6 +19,9 @@
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- v3.17: foreground service holds a partial wake lock so
+         private listening survives the screen going off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
@@ -42,5 +45,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- v3.17: private listening runs as a foreground service
+             (mediaPlayback) so it keeps playing with the screen
+             off / locked, with a wake lock and a Wi-Fi lock for
+             the session. Not exported — only this app starts it. -->
+        <service
+            android:name=".PrivateListeningService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>
