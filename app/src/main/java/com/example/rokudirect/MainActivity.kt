@@ -8,6 +8,10 @@ import android.content.IntentFilter
 import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
@@ -86,6 +90,12 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
+
+    // v3.22: the Wi-Fi Direct network, when the test below binds to
+    // it. Plain sockets always use the default network (hotspot /
+    // mobile data), which is why the v1.9 direct-link attempt never
+    // worked — the traffic never went over the direct link.
+    @Volatile private var p2pNetwork: Network? = null
 
     // ---- Play Movie (v2) --------------------------------------------------
     // No new Gradle dependencies: the HTTP + DLNA servers below are pure
@@ -232,7 +242,10 @@ class MainActivity : AppCompatActivity() {
         channel = manager.initialize(this, mainLooper, null)
 
                 // v1.9: Wi-Fi Direct Discover / Probe buttons removed — they
-        // never worked. The app talks to the TV directly by IP.
+        // never worked (the probe used the default network, so the
+        // traffic never went over the direct link). v3.22 restores the
+        // flow as a "Test direct link" button that binds to the
+        // Wi-Fi Direct network first.
 
         // Remote buttons: key name is the ECP key value.
         bindKey(R.id.powerButton, "PowerOff")   // toggles via TV; see note below
@@ -298,6 +311,7 @@ class MainActivity : AppCompatActivity() {
         // Scan the network sweeps the subnet as a fallback.
         findViewById<Button>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
         findViewById<Button>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
+        findViewById<Button>(R.id.testDirectLinkButton).setOnClickListener { testDirectLink() }
         loadSavedDevices()
         val statusPanel = findViewById<LinearLayout>(R.id.statusPanel)
         findViewById<Button>(R.id.statusToggleButton).setOnClickListener {
@@ -431,30 +445,134 @@ class MainActivity : AppCompatActivity() {
     }
     // ---- Roku ECP ----------------------------------------------------------
 
-    /** Try each candidate address for a Roku answering on port 8060. */
+    // v3.22: direct-link test. The v1.9 attempt failed because
+    // isRoku()/post() use the default network, so traffic to
+    // 192.168.49.x went out over mobile data ("from /192.0.0.4 ...
+    // Target unreachable"). This version first grabs the Wi-Fi
+    // Direct network and sends every probe through it, then proves
+    // the link with a real keypress.
     private fun probe() {
-        val candidates = listOfNotNull(
-            groupOwnerIp,
-            "192.168.49.1",
-            ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        ).distinct()
-        executor.execute {
-            for (ip in candidates) {
-                if (isRoku(ip)) {
-                    targetIp = ip
-                    runOnUiThread {
-                        setStatus("Roku found at $ip:8060. Remote buttons are live.")
-                        toast("Connected target: $ip")
+        setStatus("Direct-link test: getting the Wi-Fi Direct network...")
+        findP2pNetwork { net ->
+            p2pNetwork = net
+            if (net == null) {
+                runOnUiThread {
+                    setStatus("No Wi-Fi Direct network found. Turn the " +
+                        "mirror (DeX) on first, then test again — or wait " +
+                        "while the app discovers the TV directly.")
+                    discover()
+                }
+                return@findP2pNetwork
+            }
+            val myAddrs = linkAddressesOf(net)
+            val candidates = listOfNotNull(
+                groupOwnerIp,
+                "192.168.49.1",
+                ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ).distinct()
+            executor.execute {
+                for (ip in candidates) {
+                    if (isRokuOn(ip, net)) {
+                        targetIp = ip
+                        val code = postOn("/keypress/VolumeUp", ip, net)
+                        runOnUiThread {
+                            setStatus("DIRECT LINK WORKS — Roku answered at " +
+                                "$ip:8060 (this phone's direct address: " +
+                                "$myAddrs). Test keypress VolumeUp returned " +
+                                "HTTP $code. Watch the TV volume.")
+                            toast("Direct link works: $ip")
+                        }
+                        return@execute
                     }
-                    return@execute
+                }
+                runOnUiThread {
+                    setStatus("Direct link is up (this phone: $myAddrs) but " +
+                        "no Roku answered on port 8060 at: " +
+                        candidates.joinToString(", ") +
+                        ". The TV does not expose remote control on the " +
+                        "direct link.")
                 }
             }
-            runOnUiThread {
-                setStatus("No Roku answered on port 8060 at: " +
-                    candidates.joinToString(", ") +
-                    ". Direct connection did not reach ECP — see troubleshooting.")
+        }
+    }
+
+    /** Find the Wi-Fi Direct network: the one already up (mirror on),
+     *  or wait briefly for one to appear. Calls back with null when
+     *  there is none after ~15 s. */
+    private fun findP2pNetwork(done: (Network?) -> Unit) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        var called = false
+        val safeDone: (Network?) -> Unit = { n ->
+            if (!called) { called = true; done(n) }
+        }
+        for (n in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(n)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_P2P) == true) {
+                safeDone(n)
+                return
             }
         }
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_P2P)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                cm.unregisterNetworkCallback(this)
+                safeDone(network)
+            }
+            override fun onUnavailable() { safeDone(null) }
+        }
+        cm.requestNetwork(req, cb, 15000)
+    }
+
+    private fun linkAddressesOf(net: Network): String {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.getLinkProperties(net)?.linkAddresses
+                ?.joinToString(", ") { it.address.hostAddress ?: "?" }
+                ?: "unknown"
+        } catch (e: Exception) {
+            "unknown"
+        }
+    }
+
+    /** device-info check sent through the given network, not the default. */
+    private fun isRokuOn(ip: String, net: Network?): Boolean {
+        return try {
+            val url = URL("http://$ip:8060/query/device-info")
+            val conn = (net?.openConnection(url) ?: url.openConnection())
+                as HttpURLConnection
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
+            conn.requestMethod = "GET"
+            val body = conn.inputStream.bufferedReader().readText()
+            conn.responseCode == 200 && body.contains("device-info")
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** One keypress sent through the given network. Returns the HTTP
+     *  code, or -1 when the connection itself failed. */
+    private fun postOn(path: String, ip: String, net: Network?): Int {
+        return try {
+            val url = URL("http://$ip:8060$path")
+            val conn = (net?.openConnection(url) ?: url.openConnection())
+                as HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.outputStream.use { it.write(ByteArray(0)) }
+            conn.responseCode
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    /** Entry point for the "Test direct link" button. */
+    private fun testDirectLink() {
+        ensurePermissionThen { probe() }
     }
 
     private fun isRoku(ip: String): Boolean {
