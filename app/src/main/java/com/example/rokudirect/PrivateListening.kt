@@ -1019,6 +1019,10 @@ class PrivateListeningSession(
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusPaused = false
+                // v3.19: fresh watchdog window — PCM takes a moment
+                // to flow again after resume, so don't let the
+                // pre-pause silence trip the stall check.
+                lastPcmAt = System.currentTimeMillis()
                 try {
                     track?.play()
                 } catch (e: Exception) {
@@ -1496,7 +1500,12 @@ class PrivateListeningSession(
             fail(playbackStallFailure("audio stopped arriving from the TV"))
             return true
         }
-        if (now - lastPcmAt > PLAYBACK_STALL_MS) {
+        // v3.19: while paused for audio focus (another app playing
+        // sound, or a call), no PCM is expected — the track is
+        // deliberately paused, so do NOT kill the session. It
+        // resumes on AUDIOFOCUS_GAIN. Only a genuinely wedged
+        // track (RTP flowing, focus held, still no PCM) fails here.
+        if (!focusPaused && now - lastPcmAt > PLAYBACK_STALL_MS) {
             // v3.10: say which it is — RTP gone quiet (the TV
             // stopped sending) is a different fault from RTP
             // flowing while the decoder/track wedged. Never claim
