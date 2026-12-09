@@ -769,6 +769,13 @@ class PrivateListeningSession(
             .setOnAudioFocusChangeListener { change -> onAudioFocusChange(change) }
             .build()
     @Volatile private var focusPaused = false
+    // v3.20: set on AUDIOFOCUS_GAIN — the decode thread drops the
+    // stale PCM queued while paused (~1 s) and flushes the track
+    // before resuming, so playback restarts live instead of
+    // behind the picture. Set here, consumed in
+    // writePcmNonBlocking (decode thread) because pcmQueue is
+    // only safe to touch from that thread.
+    @Volatile private var dropStaleOnResume = false
     private var currentChannels = 2
     private var currentRate = SAMPLE_RATE
     // v3.9: the decoder's REPORTED output format and the track's
@@ -1019,14 +1026,15 @@ class PrivateListeningSession(
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 focusPaused = false
+                // v3.20: don't play() here — the decode thread first
+                // drops the stale PCM queued during the pause and
+                // flushes the track (see writePcmNonBlocking), so
+                // audio restarts live instead of ~1 s behind.
+                dropStaleOnResume = true
                 // v3.19: fresh watchdog window — PCM takes a moment
                 // to flow again after resume, so don't let the
                 // pre-pause silence trip the stall check.
                 lastPcmAt = System.currentTimeMillis()
-                try {
-                    track?.play()
-                } catch (e: Exception) {
-                }
             }
             // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK is ignored:
             // it is for notifications, not calls — keep playing.
@@ -2982,6 +2990,26 @@ class PrivateListeningSession(
     // counted when it overflows) and is retried on the next
     // pass, so reception never waits on playback.
     private fun writePcmNonBlocking(bytes: ByteArray): Int {
+        if (dropStaleOnResume) {
+            dropStaleOnResume = false
+            // v3.20: after an audio-focus pause, the queue holds up
+            // to ~1 s of stale PCM and the track buffer holds more —
+            // playing it would leave audio ~1 s behind the picture
+            // indefinitely (inflow matches outflow, so the backlog
+            // never drains). Drop it all and restart live. The
+            // track is still paused here, so flush() is safe.
+            pcmQueue.clear()
+            pcmQueuedBytes = 0
+            try {
+                track?.flush()
+            } catch (e: Exception) {
+            }
+            try {
+                track?.play()
+            } catch (e: Exception) {
+            }
+            lastPcmAt = System.currentTimeMillis()
+        }
         var total = flushPendingPcm()
         if (pcmQueue.isNotEmpty()) {
             // Track still busy — the new frame waits its turn
