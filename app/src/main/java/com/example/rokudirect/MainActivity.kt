@@ -69,6 +69,10 @@ class MainActivity : AppCompatActivity() {
     // v3.23: the peer picker dialog — kept so a refresh dismisses the
     // old one instead of stacking a new dialog on top of it.
     private var peerPickerDialog: AlertDialog? = null
+    // v3.24: true only while we are waiting for the user to pick a
+    // peer. Without it, every peer-list refresh re-opens the picker
+    // — after a tap, after the TV drops the group, forever.
+    private var pickingPeer = false
     // v1.7 Voice control
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -188,18 +192,25 @@ class MainActivity : AppCompatActivity() {
                 "Is the TV on? Try again standing in the same room.")
         } else {
             setStatus("Found ${peers.size} peer(s). Tap one to connect:")
-            showPeerPicker()
+            // v3.24: only pop the picker while we are waiting for a
+            // choice. After a tap the list keeps refreshing (status
+            // flips, group drops) and the picker must stay gone.
+            if (pickingPeer) showPeerPicker()
         }
     }
 
     private val connectionListener = WifiP2pManager.ConnectionInfoListener { info ->
+        peerPickerDialog?.dismiss()
         if (info.groupFormed) {
             groupOwnerIp = info.groupOwnerAddress?.hostAddress
             setStatus("Wi-Fi Direct group formed. " +
                 "Group owner: $groupOwnerIp, this phone is owner: ${info.isGroupOwner}. " +
                 "Probing for Roku ECP...")
             probe()
-        } else {
+        } else if (groupOwnerIp == null) {
+            // v3.24: no group ever formed in this test, so it is safe
+            // to say so. If a group formed and then dropped (e.g. Stop
+            // pressed on the TV), leave the probe result on screen.
             setStatus("Wi-Fi Direct group not formed (yet).")
         }
     }
@@ -426,10 +437,11 @@ class MainActivity : AppCompatActivity() {
         peerPickerDialog = AlertDialog.Builder(this)
             .setTitle("Tap the TV to connect")
             .setItems(names) { _, which ->
+                pickingPeer = false
                 peerPickerDialog?.dismiss()
                 connectTo(peers[which])
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> pickingPeer = false }
             .show()
     }
 
@@ -469,6 +481,7 @@ class MainActivity : AppCompatActivity() {
                     setStatus("No Wi-Fi Direct network found. Turn the " +
                         "mirror (DeX) on first, then test again — or wait " +
                         "while the app discovers the TV directly.")
+                    pickingPeer = true
                     discover()
                 }
                 return@findP2pNetwork
