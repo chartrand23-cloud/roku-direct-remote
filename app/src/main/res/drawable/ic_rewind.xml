@@ -1,10 +1,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="18dp"
-    android:height="18dp"
+    android:width="28dp"
+    android:height="28dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Rewind: bar on the left, two left-pointing triangles. -->
+    <!-- v3.17: Rewind is plain double left-pointing triangles —
+         the bar made it look like "skip to previous" instead. -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M2.5,5h2.5v14H2.5z M21,5 L13,12 L21,19 z M13,5 L6,12 L13,19 z" />
+        android:pathData="M21,5 L13,12 L21,19 z M13,5 L6,12 L13,19 z" />
 </vector>
