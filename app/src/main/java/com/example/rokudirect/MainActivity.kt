@@ -190,12 +190,14 @@ class MainActivity : AppCompatActivity() {
         if (peers.isEmpty()) {
             setStatus("Discovery finished: no Wi-Fi Direct peers found. " +
                 "Is the TV on? Try again standing in the same room.")
-        } else {
+        } else if (pickingPeer) {
+            // v3.25: only touch the status while we are waiting for a
+            // choice. After a tap the list keeps refreshing, and this
+            // line used to overwrite the probe result with
+            // "Found N peer(s)" — so the test result never stayed on
+            // screen. When a test is running, the status belongs to it.
             setStatus("Found ${peers.size} peer(s). Tap one to connect:")
-            // v3.24: only pop the picker while we are waiting for a
-            // choice. After a tap the list keeps refreshing (status
-            // flips, group drops) and the picker must stay gone.
-            if (pickingPeer) showPeerPicker()
+            showPeerPicker()
         }
     }
 
@@ -455,8 +457,9 @@ class MainActivity : AppCompatActivity() {
         setStatus("Connecting to ${device.deviceName}...")
         manager.connect(channel, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                setStatus("Connect request sent. Watch the TV for a prompt. " +
-                    "If nothing appears in 30 seconds, the TV refused or ignored it.")
+                setStatus("Connect request sent. The TV may show a " +
+                    "mirroring screen instead of a prompt — leave it, " +
+                    "the test runs on its own in a few seconds.")
             }
             override fun onFailure(reason: Int) {
                 setStatus("Connect failed (reason $reason). " +
@@ -490,6 +493,7 @@ class MainActivity : AppCompatActivity() {
             val candidates = listOfNotNull(
                 groupOwnerIp,
                 "192.168.49.1",
+                "192.168.49.2",
                 ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ).distinct()
             executor.execute {
@@ -503,6 +507,7 @@ class MainActivity : AppCompatActivity() {
                                 "$myAddrs). Test keypress VolumeUp returned " +
                                 "HTTP $code. Watch the TV volume.")
                             toast("Direct link works: $ip")
+                            disconnectP2p()
                         }
                         return@execute
                     }
@@ -513,9 +518,22 @@ class MainActivity : AppCompatActivity() {
                         candidates.joinToString(", ") +
                         ". The TV does not expose remote control on the " +
                         "direct link.")
+                    disconnectP2p()
                 }
             }
         }
+    }
+
+    /** End the direct connection so the TV leaves its "Starting
+     *  video" screen and goes back to normal. The probe result
+     *  stays on screen: the connection listener no longer
+     *  overwrites it once a group has formed. */
+    private fun disconnectP2p() {
+        if (!hasP2pPermission()) return
+        manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {}
+            override fun onFailure(reason: Int) {}
+        })
     }
 
     /** Find the Wi-Fi Direct network: the one already up (mirror on).
