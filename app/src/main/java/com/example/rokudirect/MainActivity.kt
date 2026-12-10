@@ -320,6 +320,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
         findViewById<Button>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
         findViewById<Button>(R.id.testDirectLinkButton).setOnClickListener { testDirectLink() }
+        // v3.28: support button — opens the Ko-fi tip page in the browser.
+        findViewById<Button>(R.id.supportButton).setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/louischartrand")))
+            } catch (e: Exception) {
+                setStatus("Could not open the support page.")
+            }
+        }
         loadSavedDevices()
         val statusPanel = findViewById<LinearLayout>(R.id.statusPanel)
         findViewById<Button>(R.id.statusToggleButton).setOnClickListener {
