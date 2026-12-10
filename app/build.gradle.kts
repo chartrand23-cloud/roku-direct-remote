@@ -14,9 +14,26 @@ android {
                 versionCode = 39
                 versionName = "3.27"
     }
+    signingConfigs {
+        create("release") {
+            // Release signing from env vars set by GitHub Actions
+            // (KEYSTORE_PATH etc.). Only used when the release
+            // keystore secrets exist; debug builds are unaffected.
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (ksPath != null) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (System.getenv("KEYSTORE_PATH") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     compileOptions {
