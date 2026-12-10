@@ -563,9 +563,22 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Direct Remote for Roku TV  •  v3.27"
+                    android:text="Direct Remote for Roku TV  •  v3.28"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/supportButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/btn_dark"
+            android:text="☕ Support this app"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
 
     </LinearLayout>
 </ScrollView>
