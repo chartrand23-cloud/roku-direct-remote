@@ -1,10 +1,14 @@
 name: Build APK
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
@@ -23,3 +27,22 @@ jobs:
         with:
           name: roku-direct-remote-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # Release build: only runs once the release keystore secrets
+      # exist (ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD,
+      # KEY_ALIAS, KEY_PASSWORD). Until then it is skipped and the
+      # debug build above is unaffected.
+      - name: Build release APK
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+          KEYSTORE_PATH=$PWD/release.keystore gradle assembleRelease --stacktrace
+      - name: Upload release APK
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: roku-direct-remote-apk-release
+          path: app/build/outputs/apk/release/app-release.apk
