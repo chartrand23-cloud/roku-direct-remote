@@ -37,16 +37,19 @@ class RemoteControlsService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
     private var mediaSession: MediaSession? = null
 
+    // What the card's play/pause symbol shows. The TV does not
+    // report its real state, so this flips on every press —
+    // pause becomes play and back, like a music player.
+    @Volatile private var uiPlaying = true
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         mediaSession = MediaSession(this, "DirectRemoteControls").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = sendKey("Play")
-                override fun onPause() = sendKey("Play")
-                override fun onSkipToNext() = sendKey("VolumeUp")
-                override fun onSkipToPrevious() = sendKey("VolumeDown")
+                override fun onPlay() = togglePlay()
+                override fun onPause() = togglePlay()
                 override fun onStop() = stopControls()
             })
             setMetadata(
@@ -57,28 +60,46 @@ class RemoteControlsService : Service() {
                         "Lock screen controls")
                     .build()
             )
-            setPlaybackState(
-                PlaybackState.Builder()
-                    .setState(PlaybackState.STATE_PLAYING, 0, 1f)
-                    .setActions(
-                        PlaybackState.ACTION_PLAY or
-                            PlaybackState.ACTION_PAUSE or
-                            PlaybackState.ACTION_PLAY_PAUSE or
-                            PlaybackState.ACTION_SKIP_TO_NEXT or
-                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                            PlaybackState.ACTION_STOP
-                    )
-                    .build()
-            )
             isActive = true
         }
+        updatePlaybackState()
+    }
+
+    /** Push the current play/pause state to the card so its
+     *  symbol flips. No skip actions: they render as music
+     *  skip buttons, which is not what volume buttons are. */
+    private fun updatePlaybackState() {
+        mediaSession?.setPlaybackState(
+            PlaybackState.Builder()
+                .setState(
+                    if (uiPlaying) PlaybackState.STATE_PLAYING
+                    else PlaybackState.STATE_PAUSED, 0, 1f)
+                .setActions(
+                    PlaybackState.ACTION_PLAY or
+                        PlaybackState.ACTION_PAUSE or
+                        PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_STOP
+                )
+                .build()
+        )
+    }
+
+    private fun togglePlay() {
+        uiPlaying = !uiPlaying
+        updatePlaybackState()
+        sendKey("Play")
+        // Refresh the card so the symbol flips right away.
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        manager.notify(NOTIF_ID, buildNotification())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_KEY -> {
                 val key = intent.getStringExtra(EXTRA_KEY)
-                if (!key.isNullOrEmpty()) sendKey(key)
+                if (key == "Play") togglePlay()
+                else if (!key.isNullOrEmpty()) sendKey(key)
             }
             ACTION_STOP -> {
                 stopControls()
@@ -180,7 +201,7 @@ class RemoteControlsService : Service() {
         )
 
         val style = Notification.MediaStyle()
-            .setShowActionsInCompactView(0, 1, 2)
+            .setShowActionsInCompactView(0, 1, 3)
         mediaSession?.let { style.setMediaSession(it.sessionToken) }
 
         return Notification.Builder(this, CHANNEL_ID)
