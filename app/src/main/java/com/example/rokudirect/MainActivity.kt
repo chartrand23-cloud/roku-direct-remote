@@ -93,6 +93,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // v3.29: hear the movie-sharing service's status broadcasts
+    // so the status line and server text stay in sync while it
+    // runs (including with the screen off).
+    private val msStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != MediaServerService.ACTION_MS_STATUS) return
+            val text = intent.getStringExtra(MediaServerService.EXTRA_MS_STATUS)
+            if (text != null) setStatus(text)
+            updateServerText()
+        }
+    }
+
     @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
 
@@ -104,18 +116,8 @@ class MainActivity : AppCompatActivity() {
     // is unmaintained — a minimal custom server is far more likely to
     // compile and run on this project.
 
-    private data class PickedMovie(
-        val uri: Uri,
-        val name: String,
-        val mime: String,
-        val size: Long,
-        val durationMs: Long = 0,
-        val width: Int = 0,
-        val height: Int = 0
-    )
 
     private val pickedMovies = mutableListOf<PickedMovie>()
-    private val movieExecutor = Executors.newCachedThreadPool()
 
     // ---- Auto-discovery (v3.0) -------------------------------------------
     // Finds every Roku TV / stick on this Wi-Fi (or phone hotspot) so
@@ -132,22 +134,7 @@ class MainActivity : AppCompatActivity() {
     private val subnetExecutor = Executors.newFixedThreadPool(32)
     @Volatile private var scanning = false
 
-    @Volatile private var httpServer: ServerSocket? = null
-    @Volatile private var httpPort: Int = 8080
-    @Volatile private var httpRunning: Boolean = false
-    @Volatile private var ssdpSocket: MulticastSocket? = null
-    @Volatile private var ssdpRunning: Boolean = false
-    private var multicastLock: WifiManager.MulticastLock? = null
 
-    private val deviceUuid: String by lazy {
-        val prefs = getSharedPreferences("roku_direct", Context.MODE_PRIVATE)
-        val existing = prefs.getString("dlna_uuid", null)
-        if (existing != null) existing else {
-            val fresh = UUID.randomUUID().toString()
-            prefs.edit().putString("dlna_uuid", fresh).apply()
-            fresh
-        }
-    }
 
     private val pickMoviesLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -370,6 +357,14 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         updatePrivateListeningButton(PrivateListeningService.isRunning)
+        // v3.29: same for the movie-sharing service.
+        ContextCompat.registerReceiver(
+            this,
+            msStatusReceiver,
+            IntentFilter(MediaServerService.ACTION_MS_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        updateServerText()
     }
 
     override fun onPause() {
@@ -377,6 +372,11 @@ class MainActivity : AppCompatActivity() {
         unregisterReceiver(receiver)
         try {
             unregisterReceiver(plStatusReceiver)
+        } catch (e: IllegalArgumentException) {
+            // Was never registered (onResume did not run) — fine.
+        }
+        try {
+            unregisterReceiver(msStatusReceiver)
         } catch (e: IllegalArgumentException) {
             // Was never registered (onResume did not run) — fine.
         }
@@ -388,9 +388,12 @@ class MainActivity : AppCompatActivity() {
         // rotating the phone (or the system recreating the
         // activity) does not kill the audio. Stop it with the
         // headphones button or the notification's Stop action.
+        // v3.29: movie sharing is NOT stopped here either — the
+        // service outlives the activity, so locking the phone or
+        // rotating it does not stop the movie. Stop it with
+        // 'Stop sharing' or the notification's Stop action.
         speechRecognizer?.destroy()
         super.onDestroy()
-        stopServers()
     }
     // ---- Permissions -------------------------------------------------------
 
@@ -1282,14 +1285,14 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Play Movie (v2) ---------------------------------------------------
     //
-    // Two paths, in order. Neither uses screen mirroring.
-    //  Path A — "Play on TV (try Play on Roku)": POST the video URL to
-    //    Roku's Play on Roku app (15985). Roku locked this down in
-    //    OS 11.5, so on OS 16 it may open then exit immediately.
-    //  Path B — DLNA pull (reliable): this phone is a DLNA media
-    //    server; open Roku Media Player on the TV, pick this phone,
-    //    and play the movie there. Roku has NO AVTransport DLNA
-    //    renderer, so a DLNA *push* will not work — do not try it.
+    // DLNA pull: this phone is a DLNA media server; open Roku
+    // Media Player on the TV, pick this phone, and play the movie
+    // there. Roku has NO AVTransport DLNA renderer, so a DLNA
+    // *push* will not work — do not try it. (Path A, Play on Roku,
+    // was locked down in OS 11.5 and its dead code was removed in
+    // v3.29.) Since v3.29 the server runs in MediaServerService,
+    // a foreground service, so sharing survives the screen
+    // locking — see startDlna below.
 
     // v1.5: Roku Media Player needs to know a file's length before
         // it will enable pause / seek at all. Our DLNA listing gave it
@@ -1317,13 +1320,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    private fun formatDuration(ms: Long): String {
-        val totalSec = ms / 1000
-        val h = totalSec / 3600
-        val m = (totalSec % 3600) / 60
-        val s = totalSec % 60
-        return "%d:%02d:%02d.000".format(h, m, s)
-    }
     private fun fileNameOf(uri: Uri): String {
         var name = uri.lastPathSegment ?: "movie"
         try {
@@ -1383,14 +1379,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun videoFormatOf(name: String): String {
-        return when (name.substringAfterLast('.', "").lowercase()) {
-            "mkv" -> "mkv"
-            "mov" -> "mov"
-            "webm" -> "webm"
-            else -> "mp4"
-        }
-    }
 
     private fun updateMovieText() {
         movieText.text = if (pickedMovies.isEmpty()) {
@@ -1404,784 +1392,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateServerText() {
-        val ip = serverIp()
-        serverText.text = if (httpRunning) {
-            val dlna = if (ssdpRunning) "DLNA server: ON" else "DLNA server: off"
-            "Sharing on http://$ip:$httpPort/  •  $dlna\n" +
-                "Keep this app open. Stop with 'Stop sharing'."
+        serverText.text = if (MediaServerService.isRunning) {
+            val ip = MediaServerService.currentIp ?: serverIp()
+            "Sharing on http://$ip:${MediaServerService.httpPort}/  •  DLNA server: ON\n" +
+                "You can lock the phone — sharing keeps going. Stop with 'Stop sharing'."
         } else {
+            val ip = serverIp()
             "Server: off. Phone IP the TV can reach: ${ip ?: "unknown — turn the hotspot on"}"
         }
     }
 
-    /** All non-loopback IPv4 addresses on this phone, with the interface name. */
-    private fun phoneIpsWithIface(): List<Pair<String, String>> {
-        val out = mutableListOf<Pair<String, String>>()
-        try {
-            val ifaces = NetworkInterface.getNetworkInterfaces()
-            while (ifaces.hasMoreElements()) {
-                val iface = ifaces.nextElement()
-                val addrs = iface.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val a = addrs.nextElement()
-                    if (a is Inet4Address && !a.isLoopbackAddress) {
-                        out.add(iface.name to (a.hostAddress ?: continue))
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            // Ignore; caller handles an empty list.
-        }
-        return out.distinct()
-    }
+    // The IP the TV can reach (see serverIpFor in
+    // MediaServerService.kt), preferring the TV's subnet.
+    private fun serverIp(): String? =
+        serverIpFor(targetIp ?: ipField.text?.toString()?.trim())
 
-    /** All non-loopback IPv4 addresses on this phone. */
-    private fun phoneIps(): List<String> = phoneIpsWithIface().map { it.second }
-
-    // Cellular interfaces (mobile data) — a carrier CGNAT address
-    // can coincidentally share the TV's /24, so serverIp() prefers
-    // a Wi-Fi/hotspot interface for the same subnet.
-    private fun isCellularIface(name: String): Boolean {
-        val n = name.lowercase()
-        return n.startsWith("rmnet") || n.startsWith("ccmni") ||
-            n.startsWith("wwan") || n.startsWith("ppp")
-    }
-
-    /**
-     * The IP the TV can reach. NOT 127.0.0.1. When this phone is the
-     * hotspot host, this is the hotspot gateway address (usually the
-     * same /24 as the TV, e.g. 10.213.212.x). Prefer an address in the
-     * same subnet as the TV, then any 10.x / 192.168.x address.
-     */
-    private fun serverIp(): String? {
-        val ips = phoneIpsWithIface()
-        if (ips.isEmpty()) return null
-        val tvIp = targetIp ?: ipField.text?.toString()?.trim()
-        if (!tvIp.isNullOrEmpty()) {
-            val prefix = tvIp.substringBeforeLast('.', "")
-            // Same /24 as the TV, preferring a non-cellular
-            // (Wi-Fi/hotspot) interface: a carrier CGNAT address
-            // can coincidentally share the /24, and the TV can
-            // only reach the hotspot address.
-            ips.firstOrNull { it.second.startsWith("$prefix.") && !isCellularIface(it.first) }
-                ?.let { return it.second }
-            ips.firstOrNull { it.second.startsWith("$prefix.") }?.let { return it.second }
-        }
-        val addrs = ips.map { it.second }
-        val nonCell = ips.filter { !isCellularIface(it.first) }.map { it.second }
-        return nonCell.firstOrNull { it.startsWith("10.") }
-            ?: addrs.firstOrNull { it.startsWith("10.") }
-            ?: nonCell.firstOrNull { it.startsWith("192.168.") }
-            ?: addrs.firstOrNull { it.startsWith("192.168.") }
-            ?: nonCell.firstOrNull { !it.startsWith("192.168.49.") }
-            ?: addrs.firstOrNull { !it.startsWith("192.168.49.") }
-            ?: addrs.firstOrNull()
-    }
-
-    private fun mediaUrl(index: Int): String? {
-        val ip = serverIp() ?: return null
-        val movie = pickedMovies.getOrNull(index) ?: return null
-        // v1.6: the URL must end in .mp4 / .mkv like a real file.
-        // Roku uses the extension to work out the format; our old
-        // /media/0 URL with no extension left it guessing, and it
-        // played the file as a generic stream with no progress bar.
-        val ext = movie.name.substringAfterLast('.', "").lowercase()
-            .takeIf { it.isNotEmpty() } ?: "mp4"
-        return "http://$ip:$httpPort/media/$index.$ext"
-    }
-
-    // v1.6: full DLNA protocol info. FLAGS 0170... tells Roku the
-    // stream supports time-based and byte-based seeking; the PN
-    // tells it the exact MP4 profile. Without these Roku ignored
-    // the duration we sent in v1.5 and showed no progress bar.
-    private fun dlnaProtocolInfo(movie: PickedMovie): String {
-        val flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
-            "DLNA.ORG_FLAGS=01700000000000000000000000000000"
-        val pn = when (movie.mime) {
-            "video/mp4" -> if (movie.height >= 720)
-                "DLNA.ORG_PN=AVC_MP4_HP_HD_AAC" else "DLNA.ORG_PN=AVC_MP4_MP_SD_AAC"
-            else -> null
-        }
-        return if (pn != null) "http-get:*:${movie.mime}:$pn;$flags"
-        else "http-get:*:${movie.mime}:$flags"
-    }
-    // Serves the chosen file(s) with Range / partial-content support,
-    // which Roku needs to seek. Also serves the DLNA device description
-    // and ContentDirectory SOAP endpoint on the same port.
-
-    private fun startHttpServer(): Boolean {
-        if (httpRunning) return true
-        val port = 8080
-        return try {
-            val server = ServerSocket(port)
-            httpServer = server
-            httpPort = port
-            httpRunning = true
-            movieExecutor.execute {
-                while (httpRunning) {
-                    try {
-                        val socket = server.accept()
-                        movieExecutor.execute { handleHttp(socket) }
-                    } catch (e: Exception) {
-                        if (httpRunning) {
-                            // Accept failed; keep looping unless stopped.
-                        }
-                    }
-                }
-            }
-            true
-        } catch (e: Exception) {
-            // Port 8080 busy — try 8081 once, so the feature still works.
-            try {
-                val server = ServerSocket(8081)
-                httpServer = server
-                httpPort = 8081
-                httpRunning = true
-                movieExecutor.execute {
-                    while (httpRunning) {
-                        try {
-                            val socket = server.accept()
-                            movieExecutor.execute { handleHttp(socket) }
-                        } catch (ignored: Exception) {
-                        }
-                    }
-                }
-                true
-            } catch (e2: Exception) {
-                httpRunning = false
-                runOnUiThread {
-                    setStatus("Could not start the sharing server: ${e2.message}")
-                }
-                false
-            }
-        }
-    }
-
-    private fun handleHttp(socket: Socket) {
-        try {
-            socket.soTimeout = 15000
-            val input = BufferedReader(InputStreamReader(socket.getInputStream()))
-            val requestLine = input.readLine() ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0]
-            val rawPath = parts[1].substringBefore('?')
-            val headers = mutableMapOf<String, String>()
-            var line: String?
-            while (input.readLine().also { line = it } != null && line!!.isNotEmpty()) {
-                val idx = line!!.indexOf(':')
-                if (idx > 0) {
-                    headers[line!!.substring(0, idx).trim().lowercase()] =
-                        line!!.substring(idx + 1).trim()
-                }
-            }
-            // SOAP bodies are sent after the headers; read them by length.
-            var body = ""
-            if (method == "POST") {
-                val len = headers["content-length"]?.toIntOrNull() ?: 0
-                if (len > 0) {
-                    val buf = CharArray(len)
-                    var read = 0
-                    while (read < len) {
-                        val n = input.read(buf, read, len - read)
-                        if (n < 0) break
-                        read += n
-                    }
-                    body = String(buf, 0, read)
-                }
-            }
-            val out = socket.getOutputStream()
-            when {
-                rawPath == "/devicedesc.xml" -> {
-                    sendText(out, 200, "OK", deviceDescXml(), "text/xml; charset=utf-8")
-                }
-                rawPath == "/cds/scpd.xml" || rawPath == "/cm/scpd.xml" -> {
-                    sendText(out, 200, "OK", scpdXml(rawPath), "text/xml; charset=utf-8")
-                }
-                rawPath == "/cds/control" -> {
-                    sendText(out, 200, "OK", cdsControlResponse(body), "text/xml; charset=utf-8")
-                }
-                rawPath == "/cm/control" -> {
-                    sendText(out, 200, "OK", connectionManagerResponse(), "text/xml; charset=utf-8")
-                }
-                rawPath.startsWith("/media/") -> {
-                    // v1.6: URLs now end in .mp4/.mkv, so strip the
-                    // extension before parsing the index.
-                    val seg = rawPath.removePrefix("/media/")
-                        .substringBefore('.')
-                    val idx = seg.toIntOrNull()
-                    val movie = if (idx != null && idx in pickedMovies.indices) pickedMovies[idx] else null
-                    if (movie == null) {
-                        sendText(out, 404, "Not Found", "No such movie.", "text/plain")
-                    } else {
-                        serveFile(out, movie, headers["range"], method == "HEAD")
-                    }
-                }
-                else -> {
-                    sendText(out, 404, "Not Found", "Roku Direct Remote sharing server.", "text/plain")
-                }
-            }
-            out.flush()
-        } catch (e: Exception) {
-            // Client went away; nothing to show the user.
-        } finally {
-            try { socket.close() } catch (ignored: Exception) {}
-        }
-    }
-
-    private fun sendText(out: java.io.OutputStream, code: Int, reason: String, body: String, mime: String) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $code $reason\r\n" +
-            "Content-Type: $mime\r\n" +
-            "Content-Length: ${bytes.size}\r\n" +
-            "Connection: close\r\n\r\n"
-        out.write(head.toByteArray(Charsets.UTF_8))
-        out.write(bytes)
-    }
-
-    private fun serveFile(
-        out: java.io.OutputStream,
-        movie: PickedMovie,
-        rangeHeader: String?,
-        headOnly: Boolean
-    ) {
-        val pfd = try {
-            contentResolver.openFileDescriptor(movie.uri, "r")
-        } catch (e: Exception) {
-            sendText(out, 500, "Internal Server Error", "Cannot open file.", "text/plain")
-            return
-        } ?: run {
-            sendText(out, 500, "Internal Server Error", "Cannot open file.", "text/plain")
-            return
-        }
-        pfd.use {
-            val stream = java.io.FileInputStream(pfd.fileDescriptor)
-            stream.use {
-                val size = if (movie.size > 0) movie.size else pfd.statSize
-            var start = 0L
-            var end = if (size > 0) size - 1 else -1L
-            var partial = false
-            if (rangeHeader != null && size > 0) {
-                val m = Regex("bytes=(\\d*)-(\\d*)").find(rangeHeader)
-                if (m != null) {
-                    val s = m.groupValues[1]
-                    val e = m.groupValues[2]
-                    if (s.isNotEmpty()) start = s.toLong().coerceIn(0, size - 1)
-                    if (e.isNotEmpty()) end = e.toLong().coerceIn(start, size - 1)
-                    partial = true
-                }
-            }
-            val length = if (size > 0) end - start + 1 else -1L
-            val head = StringBuilder()
-            if (partial) {
-                head.append("HTTP/1.1 206 Partial Content\r\n")
-                head.append("Content-Range: bytes $start-$end/$size\r\n")
-            } else {
-                head.append("HTTP/1.1 200 OK\r\n")
-            }
-            head.append("Content-Type: ${movie.mime}\r\n")
-            head.append("Accept-Ranges: bytes\r\n")
-            head.append("ContentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0\r\n")
-            head.append("transferMode.dlna.org: Streaming\r\n")
-            if (length >= 0) head.append("Content-Length: $length\r\n")
-            head.append("Connection: close\r\n\r\n")
-            out.write(head.toString().toByteArray(Charsets.UTF_8))
-            out.flush()
-            if (headOnly) return
-                // v1.6: seek with the file channel, not InputStream.skip().
-                // skip() on a SAF stream can stop short or crawl through
-                // a 1GB file, so a Range request for the end of the file
-                // (where the MP4 index lives) returned the wrong bytes
-                // and Roku gave up on seeking.
-                try {
-                    stream.channel.position(start)
-                } catch (ignored: Exception) {
-                    var skipped = 0L
-                    while (skipped < start) {
-                        val n = stream.skip(start - skipped)
-                        if (n <= 0) break
-                        skipped += n
-                    }
-                }
-            val buf = ByteArray(64 * 1024)
-            var remaining = length
-            while (true) {
-                val want = if (remaining >= 0) minOf(buf.size.toLong(), remaining).toInt() else buf.size
-                if (want <= 0) break
-                val n = stream.read(buf, 0, want)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                if (remaining >= 0) {
-                    remaining -= n
-                    if (remaining <= 0) break
-                }
-            }
-            out.flush()
-            }
-        }
-    }
-
-    // ---- Minimal DLNA / UPnP server ----------------------------------------
-    // SSDP (UDP 1900, multicast 239.255.255.250) + ContentDirectory.
-    // This is a *pull* server: Roku Media Player browses it. Roku has
-    // no AVTransport renderer, so nothing here can push a file to it.
-
+    // v3.29: sharing runs in MediaServerService (a foreground
+    // service), not in this activity — so the movie keeps
+    // playing when the screen goes off and the phone locks.
+    // Status comes back through msStatusReceiver.
     private fun startDlna() {
         if (pickedMovies.isEmpty()) {
             toast("Choose a movie file first.")
             return
         }
-        if (!startHttpServer()) return
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        startSsdp()
-        runOnUiThread {
-            updateServerText()
-            setStatus("DLNA server is on. On the TV, open Roku Media Player, " +
-                "pick 'Roku Direct Remote Media Server', and play the movie there.")
-        }
-    }
-
-    private fun startSsdp() {
-        if (ssdpRunning) return
-        try {
-            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val lock = wifi.createMulticastLock("roku-dlna")
-            lock.setReferenceCounted(true)
-            lock.acquire()
-            multicastLock = lock
-            // v1.3 fix: when this phone IS the hotspot, the SSDP socket
-            // must be bound to the hotspot interface (e.g. 10.213.212.23),
-            // not the default interface (usually mobile data). Joining
-            // the multicast group on the default interface meant the
-            // TV never saw our NOTIFYs and we never saw its M-SEARCHes
-            // — Roku Media Player showed no server at all.
-            val myIp = serverIp()
-            val iface = try {
-                if (myIp != null) NetworkInterface.getByInetAddress(
-                    InetAddress.getByName(myIp)) else null
-            } catch (e: Exception) { null }
-            val socket = MulticastSocket(1900)
-            socket.reuseAddress = true
-            try { socket.timeToLive = 2 } catch (ignored: Exception) {}
-            if (iface != null) {
-                try { socket.networkInterface = iface } catch (ignored: Exception) {}
-            }
-            val group = InetSocketAddress(
-                InetAddress.getByName("239.255.255.250"), 1900)
-            if (iface != null) {
-                socket.joinGroup(group, iface)
-            } else {
-                socket.joinGroup(InetAddress.getByName("239.255.255.250"))
-            }
-            ssdpSocket = socket
-            ssdpRunning = true
-            movieExecutor.execute {
-                while (ssdpRunning) {
-                    try {
-                        val buf = ByteArray(2048)
-                        val packet = DatagramPacket(buf, buf.size)
-                        socket.receive(packet)
-                        val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                        if (text.contains("M-SEARCH", ignoreCase = true)) {
-                            respondToSearch(packet)
-                        }
-                    } catch (e: Exception) {
-                        if (!ssdpRunning) break
-                    }
-                }
-            }
-            // Announce ourselves now, and every 45 s while running.
-            movieExecutor.execute {
-                repeat(3) { sendNotifyAlive() }
-                while (ssdpRunning) {
-                    try { Thread.sleep(45_000) } catch (ignored: InterruptedException) { break }
-                    if (ssdpRunning) sendNotifyAlive()
-                }
-            }
-        } catch (e: Exception) {
-            runOnUiThread { setStatus("DLNA announce failed: ${e.message}") }
-        }
-    }
-
-    private fun gmtDate(): String {
-        val fmt = java.text.SimpleDateFormat(
-            "EEE, dd MMM yyyy HH:mm:ss z", java.util.Locale.US)
-        fmt.timeZone = java.util.TimeZone.getTimeZone("GMT")
-        return fmt.format(java.util.Date())
-    }
-
-    private fun sendNotify(nt: String, usn: String) {
-        val socket = ssdpSocket ?: return
-        val ip = serverIp() ?: return
-        val location = "http://$ip:$httpPort/devicedesc.xml"
-        val msg = "NOTIFY * HTTP/1.1\r\n" +
-            "HOST: 239.255.255.250:1900\r\n" +
-            "CACHE-CONTROL: max-age=1800\r\n" +
-            "LOCATION: $location\r\n" +
-            "NT: $nt\r\n" +
-            "NTS: ssdp:alive\r\n" +
-            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.3\r\n" +
-            "USN: $usn\r\n\r\n"
-        try {
-            val bytes = msg.toByteArray(Charsets.UTF_8)
-            val packet = DatagramPacket(
-                bytes, bytes.size, InetAddress.getByName("239.255.255.250"), 1900
-            )
-            socket.send(packet)
-        } catch (ignored: Exception) {
-        }
-    }
-
-    private fun sendNotifyAlive() {
-        // Send all three NOTIFY variants: some players only listen
-        // for upnp:rootdevice, some only for the MediaServer type.
-        sendNotify("upnp:rootdevice", "uuid:$deviceUuid::upnp:rootdevice")
-        sendNotify("uuid:$deviceUuid", "uuid:$deviceUuid")
-        sendNotify(
-            "urn:schemas-upnp-org:device:MediaServer:1",
-            "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
-    }
-
-    private fun sendSsdpResponse(
-        address: InetAddress, port: Int, st: String, usn: String
-    ) {
-        val socket = ssdpSocket ?: return
-        val ip = serverIp() ?: return
-        val location = "http://$ip:$httpPort/devicedesc.xml"
-        val msg = "HTTP/1.1 200 OK\r\n" +
-            "CACHE-CONTROL: max-age=1800\r\n" +
-            "DATE: ${gmtDate()}\r\n" +
-            "EXT:\r\n" +
-            "LOCATION: $location\r\n" +
-            "SERVER: Android/14 UPnP/1.0 RokuDirectRemote/1.3\r\n" +
-            "ST: $st\r\n" +
-            "USN: $usn\r\n\r\n"
-        try {
-            val bytes = msg.toByteArray(Charsets.UTF_8)
-            val packet = DatagramPacket(bytes, bytes.size, address, port)
-            // Reply on the SSDP socket itself, so it goes out on the
-            // hotspot interface with the right source IP. A fresh
-            // DatagramSocket() picked the wrong (mobile-data) interface.
-            socket.send(packet)
-        } catch (ignored: Exception) {
-        }
-    }
-
-    private fun respondToSearch(request: DatagramPacket) {
-        val text = String(request.data, 0, request.length, Charsets.UTF_8)
-        val st = Regex("ST:\\s*(.+)", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.get(1)?.trim()?.trimEnd('\r') ?: return
-        val addr = request.address
-        val port = request.port
-        when {
-            st == "ssdp:all" -> {
-                sendSsdpResponse(addr, port, "upnp:rootdevice",
-                    "uuid:$deviceUuid::upnp:rootdevice")
-                sendSsdpResponse(addr, port, "uuid:$deviceUuid", "uuid:$deviceUuid")
-                sendSsdpResponse(addr, port,
-                    "urn:schemas-upnp-org:device:MediaServer:1",
-                    "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
-            }
-            st == "upnp:rootdevice" -> sendSsdpResponse(addr, port, st,
-                "uuid:$deviceUuid::upnp:rootdevice")
-            st.contains("MediaServer", ignoreCase = true) -> sendSsdpResponse(
-                addr, port, st,
-                "uuid:$deviceUuid::urn:schemas-upnp-org:device:MediaServer:1")
-            st.contains(deviceUuid, ignoreCase = true) -> sendSsdpResponse(
-                addr, port, st, "uuid:$deviceUuid")
-            else -> return
-        }
+        val tvIp = targetIp ?: ipField.text?.toString()?.trim()
+        MediaServerService.start(this, pickedMovies, tvIp)
     }
 
     private fun stopServers() {
-        httpRunning = false
-        ssdpRunning = false
-        try { httpServer?.close() } catch (ignored: Exception) {}
-        httpServer = null
-        try { ssdpSocket?.leaveGroup(InetAddress.getByName("239.255.255.250")) } catch (ignored: Exception) {}
-        try { ssdpSocket?.close() } catch (ignored: Exception) {}
-        ssdpSocket = null
-        try { multicastLock?.release() } catch (ignored: Exception) {}
-        multicastLock = null
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        runOnUiThread { updateServerText() }
-    }
-
-    private fun xmlEscape(s: String): String {
-        return s.replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace("\"", "&quot;")
-    }
-
-    private fun deviceDescXml(): String {
-        val ip = serverIp() ?: "127.0.0.1"
-        val base = "http://$ip:$httpPort"
-        return """<?xml version="1.0" encoding="utf-8"?>
-<root xmlns="urn:schemas-upnp-org:device-1-0">
-  <specVersion><major>1</major><minor>0</minor></specVersion>
-  <device>
-    <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
-    <friendlyName>Roku Direct Remote Media Server</friendlyName>
-    <manufacturer>Roku Direct Remote</manufacturer>
-    <modelName>Roku Direct Remote</modelName>
-    <UDN>uuid:$deviceUuid</UDN>
-    <serviceList>
-      <service>
-        <serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>
-        <serviceId>urn:upnp-org:serviceId:ContentDirectory</serviceId>
-        <controlURL>/cds/control</controlURL>
-        <eventSubURL>/cds/event</eventSubURL>
-        <SCPDURL>/cds/scpd.xml</SCPDURL>
-      </service>
-      <service>
-        <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
-        <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
-        <controlURL>/cm/control</controlURL>
-        <eventSubURL>/cm/event</eventSubURL>
-        <SCPDURL>/cm/scpd.xml</SCPDURL>
-      </service>
-    </serviceList>
-    <presentationURL>$base/</presentationURL>
-  </device>
-</root>"""
-    }
-
-    private fun scpdXml(path: String): String {
-        return if (path.contains("/cds/")) {
-            """<?xml version="1.0" encoding="utf-8"?>
-<scpd xmlns="urn:schemas-upnp-org:service-1-0">
-  <specVersion><major>1</major><minor>0</minor></specVersion>
-  <actionList>
-    <action><name>Browse</name>
-      <argumentList>
-        <argument><name>ObjectID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
-        <argument><name>BrowseFlag</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_BrowseFlag</relatedStateVariable></argument>
-        <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
-        <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
-        <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-        <argument><name>SortCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SortCriteria</relatedStateVariable></argument>
-        <argument><name>Result</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
-        <argument><name>NumberReturned</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-        <argument><name>TotalMatches</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-        <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
-      </argumentList>
-    </action>
-    <action><name>GetSearchCapabilities</name>
-      <argumentList>
-        <argument><name>SearchCaps</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
-      </argumentList>
-    </action>
-    <action><name>GetSortCapabilities</name>
-      <argumentList>
-        <argument><name>SortCaps</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
-      </argumentList>
-    </action>
-    <action><name>GetSystemUpdateID</name>
-      <argumentList>
-        <argument><name>Id</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
-      </argumentList>
-    </action>
-  </actionList>
-  <serviceStateTable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Index</name><dataType>ui4</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Count</name><dataType>ui4</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SortCriteria</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Result</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>A_ARG_TYPE_UpdateID</name><dataType>ui4</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>SystemUpdateID</name><dataType>ui4</dataType></stateVariable>
-  </serviceStateTable>
-</scpd>"""
-        } else {
-            """<?xml version="1.0" encoding="utf-8"?>
-<scpd xmlns="urn:schemas-upnp-org:service-1-0">
-  <specVersion><major>1</major><minor>0</minor></specVersion>
-  <actionList>
-    <action><name>GetProtocolInfo</name>
-      <argumentList>
-        <argument><name>Source</name><direction>out</direction><relatedStateVariable>SourceProtocolInfo</relatedStateVariable></argument>
-        <argument><name>Sink</name><direction>out</direction><relatedStateVariable>SinkProtocolInfo</relatedStateVariable></argument>
-      </argumentList>
-    </action>
-  </actionList>
-  <serviceStateTable>
-    <stateVariable sendEvents="no"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
-    <stateVariable sendEvents="no"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
-  </serviceStateTable>
-</scpd>"""
-        }
-    }
-
-    private fun connectionManagerResponse(): String {
-        return """<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-  <s:Body>
-    <u:GetProtocolInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1">
-      <Source>http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_SD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000</Source>
-      <Sink></Sink>
-    </u:GetProtocolInfoResponse>
-  </s:Body>
-</s:Envelope>"""
-    }
-
-    private fun cdsControlResponse(soapBody: String): String {
-        // v1.3: answer the action actually asked for. Roku asks
-        // GetSearchCapabilities / GetSortCapabilities during discovery;
-        // answering those with a Browse response broke the handshake.
-        if (soapBody.contains("GetSearchCapabilities")) {
-            return soapEnvelope("u:GetSearchCapabilitiesResponse",
-                "urn:schemas-upnp-org:service:ContentDirectory:1",
-                "<SearchCaps></SearchCaps>")
-        }
-        if (soapBody.contains("GetSortCapabilities")) {
-            return soapEnvelope("u:GetSortCapabilitiesResponse",
-                "urn:schemas-upnp-org:service:ContentDirectory:1",
-                "<SortCaps></SortCaps>")
-        }
-        if (soapBody.contains("GetSystemUpdateID")) {
-            return soapEnvelope("u:GetSystemUpdateIDResponse",
-                "urn:schemas-upnp-org:service:ContentDirectory:1",
-                "<Id>1</Id>")
-        }
-        return browseResponse(soapBody)
-    }
-
-    private fun soapEnvelope(action: String, ns: String, inner: String): String {
-        return """<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-  <s:Body>
-    <$action xmlns:u="$ns">
-      $inner
-    </$action>
-  </s:Body>
-</s:Envelope>"""
-    }
-
-    private fun didlContainer(id: String, parentId: String, title: String): String {
-        return """<container id="$id" parentID="$parentId" restricted="1"><dc:title>${xmlEscape(title)}</dc:title><upnp:class>object.container</upnp:class></container>"""
-    }
-
-    private fun didlItem(idx: Int): String {
-        val movie = pickedMovies[idx]
-        val url = mediaUrl(idx) ?: ""
-        val attrs = StringBuilder()
-        if (movie.durationMs > 0) {
-            attrs.append(" duration=\"${formatDuration(movie.durationMs)}\"")
-        }
-        if (movie.width > 0 && movie.height > 0) {
-            attrs.append(" resolution=\"${movie.width}x${movie.height}\"")
-        }
-        if (movie.size > 0) {
-            attrs.append(" size=\"${movie.size}\"")
-        }
-        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="${dlnaProtocolInfo(movie)}"$attrs>${xmlEscape(url)}</res></item>"""
-    }
-
-    private fun browseResponse(soapBody: String): String {
-        val objectId = Regex("<ObjectID>(.*?)</ObjectID>")
-            .find(soapBody)?.groupValues?.get(1) ?: "0"
-        val browseFlag = Regex("<BrowseFlag>(.*?)</BrowseFlag>")
-            .find(soapBody)?.groupValues?.get(1) ?: "BrowseDirectChildren"
-        val didl = StringBuilder()
-        didl.append("""<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">""")
-        var count = 0
-        // v1.3: DLNA browsers expect a container at the root, and a
-        // container's own metadata when BrowseFlag is BrowseMetadata.
-        // Returning bare items for ObjectID 0 made Roku Media Player
-        // show nothing even when it did find the server.
-        if (browseFlag.contains("BrowseMetadata", ignoreCase = true)) {
-            when {
-                objectId == "0" -> {
-                    didl.append(didlContainer("0", "-1", "Roku Direct Remote"))
-                    count = 1
-                }
-                objectId == "video" -> {
-                    didl.append(didlContainer("video", "0", "Videos"))
-                    count = 1
-                }
-                objectId.startsWith("movie-") -> {
-                    val idx = objectId.removePrefix("movie-").toIntOrNull()
-                    if (idx != null && idx in pickedMovies.indices) {
-                        didl.append(didlItem(idx))
-                        count = 1
-                    }
-                }
-            }
-        } else if (objectId == "0") {
-            didl.append(didlContainer("video", "0", "Videos"))
-            count = 1
-        } else if (objectId == "video") {
-            for (i in pickedMovies.indices) {
-                didl.append(didlItem(i))
-                count++
-            }
-        } else if (objectId.startsWith("movie-")) {
-            val idx = objectId.removePrefix("movie-").toIntOrNull()
-            if (idx != null && idx in pickedMovies.indices) {
-                didl.append(didlItem(idx))
-                count = 1
-            }
-        }
-        didl.append("</DIDL-Lite>")
-        val escaped = xmlEscape(didl.toString())
-        return """<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-  <s:Body>
-    <u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
-      <Result>$escaped</Result>
-      <NumberReturned>$count</NumberReturned>
-      <TotalMatches>$count</TotalMatches>
-      <UpdateID>1</UpdateID>
-    </u:BrowseResponse>
-  </s:Body>
-</s:Envelope>"""
-    }
-
-    // ---- Play on Roku (Path A) ---------------------------------------------
-    // POST the video URL to Roku's Play on Roku app (15985). Roku
-    // locked this down in OS 11.5, so on OS 16 it may open and then
-    // exit immediately — that is expected, use DLNA (Path B) then.
-
-    private fun playOnRoku() {
-        if (pickedMovies.isEmpty()) {
-            toast("Choose a movie file first.")
-            return
-        }
-        val tvIp = targetIp ?: ipField.text?.toString()?.trim()
-        if (tvIp.isNullOrEmpty()) {
-            toast("No TV IP yet — enter it above.")
-            return
-        }
-        if (!startHttpServer()) return
-        val movie = pickedMovies[0]
-        val url = mediaUrl(0)
-        if (url == null) {
-            setStatus("Could not work out this phone's hotspot IP — turn the hotspot on and try again.")
-            return
-        }
-        val encodedUrl = URLEncoder.encode(url, "UTF-8")
-        val encodedName = URLEncoder.encode(movie.name, "UTF-8")
-        val format = videoFormatOf(movie.name)
-        val query = "t=v&u=$encodedUrl&videoName=$encodedName&videoFormat=$format"
-        executor.execute {
-            val code1 = postCode("/input/15985?$query", tvIp)
-            var code = code1
-            var triedLaunch = false
-            if (code1 != 200) {
-                triedLaunch = true
-                code = postCode("/launch/15985?$query", tvIp)
-            }
-            runOnUiThread {
-                updateServerText()
-                if (code == 200) {
-                    setStatus("Play on Roku sent (HTTP 200)${if (triedLaunch) " via /launch" else " via /input"}. " +
-                        "Watch the TV — if it opens then exits, use the DLNA server instead.")
-                } else {
-                    setStatus("Play on Roku did not start (HTTP $code). " +
-                        "That is the known OS 11.5+ lock-down — use the DLNA server below instead.")
-                }
-            }
-        }
+        MediaServerService.stop(this)
     }
 }
