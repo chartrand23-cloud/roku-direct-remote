@@ -1,0 +1,163 @@
+package com.example.rokudirect
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * v3.30: simple lock-screen controls.
+ *
+ * A small foreground service whose notification carries the
+ * buttons people reach for without unlocking the phone:
+ * Mute, Volume down, Play/Pause, Volume up, and Stop.
+ * The notification is public, so the buttons show and work
+ * on the lock screen.
+ *
+ * MainActivity starts it when the app opens. It stays until
+ * Stop is tapped on the notification; reopening the app
+ * brings it back. The TV address is read from the "tv_ip"
+ * preference at tap time, so it always aims at the TV the
+ * app last connected to.
+ */
+class RemoteControlsService : Service() {
+
+    private val executor = Executors.newSingleThreadExecutor()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_KEY -> {
+                val key = intent.getStringExtra(EXTRA_KEY)
+                if (!key.isNullOrEmpty()) sendKey(key)
+            }
+            ACTION_STOP -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+        // Foreground within onStartCommand: startForegroundService
+        // requires it promptly. The 3-arg startForeground needs
+        // API 29+; minSdk is 26.
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIF_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+        return START_STICKY
+    }
+
+    private fun sendKey(key: String) {
+        val ip = getSharedPreferences("roku_direct", Context.MODE_PRIVATE)
+            .getString("tv_ip", null)?.trim()
+        if (ip.isNullOrEmpty()) return
+        executor.execute {
+            try {
+                val conn = URL("http://$ip:8060/keypress/$key")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.outputStream.use { it.write(ByteArray(0)) }
+                conn.responseCode
+                conn.disconnect()
+            } catch (e: Exception) {
+                // TV unreachable — the connected dot in the app
+                // shows the state; nothing useful to do here.
+            }
+        }
+    }
+
+    private fun keyAction(icon: Int, label: String, key: String, requestCode: Int):
+            NotificationCompat.Action {
+        val intent = Intent(this, RemoteControlsService::class.java).apply {
+            action = ACTION_KEY
+            putExtra(EXTRA_KEY, key)
+        }
+        val pending = PendingIntent.getService(
+            this, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Action(icon, label, pending)
+    }
+
+    private fun buildNotification(): Notification {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Lock screen controls",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Remote buttons on the lock screen"
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(channel)
+
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 5,
+            Intent(this, RemoteControlsService::class.java).apply {
+                action = ACTION_STOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_play_pause)
+            .setContentTitle("Direct Remote for Roku TV")
+            .setContentText("Tap to open the remote")
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(keyAction(
+                R.drawable.ic_volume_mute, "Mute", "VolumeMute", 1))
+            .addAction(keyAction(
+                R.drawable.ic_volume_down, "Vol −", "VolumeDown", 2))
+            .addAction(keyAction(
+                R.drawable.ic_play_pause, "Play/Pause", "Play", 3))
+            .addAction(keyAction(
+                R.drawable.ic_volume_up, "Vol +", "VolumeUp", 4))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                "Stop", stopIntent)
+            .build()
+    }
+
+    companion object {
+        private const val NOTIF_ID = 3
+        private const val CHANNEL_ID = "remote_controls"
+        private const val ACTION_KEY = "com.example.rokudirect.REMOTE_KEY"
+        private const val ACTION_STOP = "com.example.rokudirect.REMOTE_STOP"
+        private const val EXTRA_KEY = "key"
+
+        fun start(context: Context) {
+            val intent = Intent(context, RemoteControlsService::class.java)
+            context.startForegroundService(intent)
+        }
+    }
+}

@@ -8,16 +8,12 @@ import android.content.IntentFilter
 import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
-import android.net.ConnectivityManager
-import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
-import android.net.wifi.WpsInfo
-import android.net.wifi.p2p.WifiP2pConfig
-import android.net.wifi.p2p.WifiP2pDevice
-import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -30,6 +26,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,42 +34,42 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.DatagramPacket
 import java.net.HttpURLConnection
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
 import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var manager: WifiP2pManager
-    private lateinit var channel: WifiP2pManager.Channel
     private lateinit var statusText: TextView
+    private lateinit var connectedText: TextView
     private lateinit var ipField: EditText
     private lateinit var movieText: TextView
     private lateinit var serverText: TextView
 
     private val executor = Executors.newSingleThreadExecutor()
-    private val peers = mutableListOf<WifiP2pDevice>()
-    // v3.23: the peer picker dialog — kept so a refresh dismisses the
-    // old one instead of stacking a new dialog on top of it.
-    private var peerPickerDialog: AlertDialog? = null
-    // v3.24: true only while we are waiting for the user to pick a
-    // peer. Without it, every peer-list refresh re-opens the picker
-    // — after a tap, after the TV drops the group, forever.
-    private var pickingPeer = false
+
+    // v3.30: connected indicator — polls the TV every few seconds
+    // while the app is on screen and colours the dot under the
+    // title green (reachable) or red (not reachable).
+    private val uiHandler = Handler(Looper.getMainLooper())
+    // Its own thread: a slow connection check must never sit in
+    // front of a keypress on the shared executor.
+    private val connectExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var lastConnected: Boolean? = null
+    private val connectedPoll = object : Runnable {
+        override fun run() {
+            checkConnected()
+            uiHandler.postDelayed(this, 5000)
+        }
+    }
+
     // v1.7 Voice control
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -105,7 +102,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @Volatile private var groupOwnerIp: String? = null
     @Volatile private var targetIp: String? = null
 
     // ---- Play Movie (v2) --------------------------------------------------
@@ -165,82 +161,23 @@ class MainActivity : AppCompatActivity() {
             toast("Added $added movie(s).")
         }
 
-    private val peerListListener = WifiP2pManager.PeerListListener { list ->
-        peers.clear()
-        peers.addAll(list.deviceList)
-        if (peers.isEmpty()) {
-            setStatus("Discovery finished: no Wi-Fi Direct peers found. " +
-                "Is the TV on? Try again standing in the same room.")
-        } else if (pickingPeer) {
-            // v3.25: only touch the status while we are waiting for a
-            // choice. After a tap the list keeps refreshing, and this
-            // line used to overwrite the probe result with
-            // "Found N peer(s)" — so the test result never stayed on
-            // screen. When a test is running, the status belongs to it.
-            setStatus("Found ${peers.size} peer(s). Tap one to connect:")
-            showPeerPicker()
-        }
-    }
-
-    private val connectionListener = WifiP2pManager.ConnectionInfoListener { info ->
-        peerPickerDialog?.dismiss()
-        if (info.groupFormed) {
-            groupOwnerIp = info.groupOwnerAddress?.hostAddress
-            setStatus("Wi-Fi Direct group formed. " +
-                "Group owner: $groupOwnerIp, this phone is owner: ${info.isGroupOwner}. " +
-                "Probing for Roku ECP...")
-            probe()
-        } else if (groupOwnerIp == null) {
-            // v3.24: no group ever formed in this test, so it is safe
-            // to say so. If a group formed and then dropped (e.g. Stop
-            // pressed on the TV), leave the probe result on screen.
-            setStatus("Wi-Fi Direct group not formed (yet).")
-        }
-    }
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-                    val state = intent.getIntExtra(
-                        WifiP2pManager.EXTRA_WIFI_STATE, -1)
-                    if (state != WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
-                        setStatus("Wi-Fi Direct is OFF. Turn Wi-Fi on and try again.")
-                    }
-                }
-                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
-                    if (hasP2pPermission()) {
-                        manager.requestPeers(channel, peerListListener)
-                    }
-                }
-                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-                    manager.requestConnectionInfo(channel, connectionListener)
-                }
-                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
-                    // Our own device details changed; nothing to do.
-                }
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.statusText)
+        connectedText = findViewById(R.id.connectedText)
         ipField = findViewById(R.id.ipField)
         movieText = findViewById(R.id.movieText)
         serverText = findViewById(R.id.serverText)
         foundDevicesLayout = findViewById(R.id.foundDevicesLayout)
         scanStatusText = findViewById(R.id.scanStatusText)
 
-        manager = getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
-        channel = manager.initialize(this, mainLooper, null)
-
-                // v1.9: Wi-Fi Direct Discover / Probe buttons removed — they
-        // never worked (the probe used the default network, so the
-        // traffic never went over the direct link). v3.22 restores the
-        // flow as a "Test direct link" button that binds to the
-        // Wi-Fi Direct network first.
+        // v3.30: the Wi-Fi Direct test is removed for good. It was
+        // tested thoroughly (v3.22-v3.27): the direct link comes up
+        // and the phone can send traffic over it, but the TV does
+        // not expose remote control (ECP) on that link. The hotspot
+        // and home Wi-Fi paths below are how the app works.
 
         // Remote buttons: key name is the ECP key value.
         bindKey(R.id.powerButton, "PowerOff")   // toggles via TV; see note below
@@ -306,7 +243,8 @@ class MainActivity : AppCompatActivity() {
         // Scan the network sweeps the subnet as a fallback.
         findViewById<Button>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
         findViewById<Button>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
-        findViewById<Button>(R.id.testDirectLinkButton).setOnClickListener { testDirectLink() }
+        // v3.30: Help button — built-in instructions, no internet needed.
+        findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
         // v3.28: support button — opens the Ko-fi tip page in the browser.
         findViewById<Button>(R.id.supportButton).setOnClickListener {
             try {
@@ -330,19 +268,94 @@ class MainActivity : AppCompatActivity() {
             (it as Button).text = if (show) "▼  Play Movie"
             else "▶  Play Movie"
         }
+        // v3.30: rotation fix. Rotating the phone rebuilds this
+        // activity, which used to empty the chosen-movie list
+        // ("No movie chosen yet") even though sharing kept going
+        // in the service. Restore the list from the saved state,
+        // or from the sharing service if it is running.
+        if (savedInstanceState != null) {
+            restoreMovies(savedInstanceState)
+            targetIp = savedInstanceState.getString("target_ip")
+            if (savedInstanceState.getBoolean("status_panel_open", false)) {
+                statusPanel.visibility = View.VISIBLE
+                findViewById<Button>(R.id.statusToggleButton).text =
+                    "Hide status & TV IP"
+            }
+            if (savedInstanceState.getBoolean("movie_panel_open", false)) {
+                playMoviePanel.visibility = View.VISIBLE
+                findViewById<Button>(R.id.playMovieToggleButton).text =
+                    "▼  Play Movie"
+            }
+        }
+        if (pickedMovies.isEmpty() && MediaServerService.isRunning) {
+            pickedMovies.addAll(MediaServerService.currentMovies)
+        }
         updateMovieText()
         updateServerText()
+
+        // v3.30: lock-screen controls. The notification needs the
+        // notifications permission on Android 13+ to show at all,
+        // so ask once here; the service runs either way.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 77)
+        }
+        RemoteControlsService.start(this)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList("movie_uris",
+            ArrayList(pickedMovies.map { it.uri.toString() }))
+        outState.putStringArrayList("movie_names",
+            ArrayList(pickedMovies.map { it.name }))
+        outState.putStringArrayList("movie_mimes",
+            ArrayList(pickedMovies.map { it.mime }))
+        outState.putLongArray("movie_sizes",
+            LongArray(pickedMovies.size) { pickedMovies[it].size })
+        outState.putLongArray("movie_durations",
+            LongArray(pickedMovies.size) { pickedMovies[it].durationMs })
+        outState.putIntArray("movie_widths",
+            IntArray(pickedMovies.size) { pickedMovies[it].width })
+        outState.putIntArray("movie_heights",
+            IntArray(pickedMovies.size) { pickedMovies[it].height })
+        outState.putString("target_ip", targetIp)
+        outState.putBoolean("status_panel_open",
+            findViewById<LinearLayout>(R.id.statusPanel).visibility == View.VISIBLE)
+        outState.putBoolean("movie_panel_open",
+            findViewById<LinearLayout>(R.id.playMoviePanel).visibility == View.VISIBLE)
+    }
+
+    private fun restoreMovies(state: Bundle) {
+        val uris = state.getStringArrayList("movie_uris") ?: return
+        val names = state.getStringArrayList("movie_names") ?: return
+        val mimes = state.getStringArrayList("movie_mimes") ?: return
+        val sizes = state.getLongArray("movie_sizes") ?: LongArray(0)
+        val durations = state.getLongArray("movie_durations") ?: LongArray(0)
+        val widths = state.getIntArray("movie_widths") ?: IntArray(0)
+        val heights = state.getIntArray("movie_heights") ?: IntArray(0)
+        pickedMovies.clear()
+        for (i in uris.indices) {
+            pickedMovies.add(PickedMovie(
+                Uri.parse(uris[i]),
+                names.getOrElse(i) { "movie" },
+                mimes.getOrElse(i) { "video/mp4" },
+                sizes.getOrElse(i) { -1L },
+                durations.getOrElse(i) { 0L },
+                widths.getOrElse(i) { 0 },
+                heights.getOrElse(i) { 0 }
+            ))
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter().apply {
-            addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
-        }
-        registerReceiver(receiver, filter)
+        // v3.30: keep the connected dot honest while on screen.
+        uiHandler.removeCallbacks(connectedPoll)
+        uiHandler.post(connectedPoll)
         // v3.17: hear the private-listening service's status
         // broadcasts, and sync the headphones button with
         // whether the service is actually running.
@@ -369,7 +382,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        unregisterReceiver(receiver)
+        uiHandler.removeCallbacks(connectedPoll)
         try {
             unregisterReceiver(plStatusReceiver)
         } catch (e: IllegalArgumentException) {
@@ -395,318 +408,72 @@ class MainActivity : AppCompatActivity() {
         speechRecognizer?.destroy()
         super.onDestroy()
     }
-    // ---- Permissions -------------------------------------------------------
-
-    private fun hasP2pPermission(): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.NEARBY_WIFI_DEVICES
-        else
-            Manifest.permission.ACCESS_FINE_LOCATION
-        return ContextCompat.checkSelfPermission(this, perm) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun ensurePermissionThen(action: () -> Unit) {
-        if (hasP2pPermission()) { action(); return }
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.NEARBY_WIFI_DEVICES
-        else
-            Manifest.permission.ACCESS_FINE_LOCATION
-        // Result is not awaited: user taps Discover again after granting.
-        ActivityCompat.requestPermissions(this, arrayOf(perm), 42)
-        toast("Grant the nearby devices / location permission, then tap Discover again.")
-    }
-
-    // ---- Wi-Fi Direct ------------------------------------------------------
-
-    private fun discover() {
-        if (!hasP2pPermission()) return
-        setStatus("Discovering Wi-Fi Direct peers...")
-        manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() { setStatus("Discovery started...") }
-            override fun onFailure(reason: Int) {
-                setStatus("Discovery failed (reason $reason). " +
-                    "2 = busy/P2P unsupported, 0 = internal error. " +
-                    "Toggle Wi-Fi off/on and retry.")
-            }
-        })
-    }
-
-    private fun showPeerPicker() {
-        val names = peers.map {
-            "${it.deviceName}  [${it.deviceAddress}] status=${it.status}"
-        }.toTypedArray()
-        // v3.23: the peer list refreshes on every status change (a tap
-        // flips the peer to INVITED), and the old code opened a fresh
-        // dialog each time — stacking pop-ups. Dismiss the old one
-        // first, and close it as soon as a peer is tapped.
-        peerPickerDialog?.dismiss()
-        peerPickerDialog = AlertDialog.Builder(this)
-            .setTitle("Tap the TV to connect")
-            .setItems(names) { _, which ->
-                pickingPeer = false
-                peerPickerDialog?.dismiss()
-                connectTo(peers[which])
-            }
-            .setNegativeButton("Cancel") { _, _ -> pickingPeer = false }
-            .show()
-    }
-
-    private fun connectTo(device: WifiP2pDevice) {
-        if (!hasP2pPermission()) return
-        // v3.26: if the TV is already connected, a second connect()
-        // does nothing — no state change, so the connection listener
-        // never fires and the probe never runs. Go straight to the
-        // connection info, which hands the formed group to probe().
-        if (device.status == WifiP2pDevice.CONNECTED) {
-            setStatus("Already connected to ${device.deviceName} — probing...")
-            manager.requestConnectionInfo(channel, connectionListener)
-            return
-        }
-        val config = WifiP2pConfig().apply {
-            deviceAddress = device.deviceAddress
-            wps.setup = WpsInfo.PBC
-            groupOwnerIntent = 0 // prefer the TV as group owner
-        }
-        setStatus("Connecting to ${device.deviceName}...")
-        manager.connect(channel, config, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() {
-                setStatus("Connect request sent. The TV may show a " +
-                    "mirroring screen instead of a prompt — leave it, " +
-                    "the test runs on its own in a few seconds.")
-            }
-            override fun onFailure(reason: Int) {
-                setStatus("Connect failed (reason $reason). " +
-                    "This is the expected result if the TV only accepts its own remote.")
-            }
-        })
-    }
-    // ---- Roku ECP ----------------------------------------------------------
-
-    // v3.22: direct-link test. The v1.9 attempt failed because
-    // isRoku()/post() use the default network, so traffic to
-    // 192.168.49.x went out over mobile data ("from /192.0.0.4 ...
-    // Target unreachable"). This version first grabs the Wi-Fi
-    // Direct link and sends every probe through it, then proves
-    // the link with a real keypress.
-    //
-    // v3.26: the link formed by DeX does not always show up as a
-    // framework Network, so findP2pNetwork() missed it. The probe
-    // now finds the link by its network interface instead — a p2p*
-    // interface, or any interface holding a 192.168.49.x address —
-    // and sends the HTTP over a socket bound to that address when
-    // no Network object is available.
-    private fun probe() {
-        setStatus("Direct-link test: looking for the Wi-Fi Direct link...")
-        executor.execute {
-            val target = findP2pTarget()
-            if (target == null) {
-                runOnUiThread {
-                    setStatus("No Wi-Fi Direct link found. Interfaces I can " +
-                        "see: ${describeInterfaces()}. Turn the mirror " +
-                        "(DeX) on first, then test again — or wait while " +
-                        "the app discovers the TV directly.")
-                    pickingPeer = true
-                    discover()
-                }
-                return@execute
-            }
-            val myAddr = target.localIp.hostAddress ?: "?"
-            // v3.27: the TV is the group owner and runs DHCP, so it
-            // hands the phone an address on ITS subnet — on this TV
-            // 172.29.243.x, not the usual 192.168.49.x. The TV itself
-            // is almost certainly the .1 of that subnet (also the DHCP
-            // server when the framework exposes one), so try that
-            // first. The 192.168.49 guesses stay as fallbacks.
-            val gateway = gatewayOf(target.localIp)
-            val dhcpServer = try {
-                target.network?.let {
-                    (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
-                        .getLinkProperties(it)?.dhcpServerAddress?.hostAddress
-                }
-            } catch (e: Exception) {
-                null
-            }
-            val candidates = listOfNotNull(
-                groupOwnerIp,
-                dhcpServer,
-                gateway,
-                "192.168.49.1",
-                "192.168.49.2",
-                ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-            ).distinct()
-            for (ip in candidates) {
-                if (isRokuOn(ip, target)) {
-                    targetIp = ip
-                    val code = postOn("/keypress/VolumeUp", ip, target)
-                    runOnUiThread {
-                        setStatus("DIRECT LINK WORKS — Roku answered at " +
-                            "$ip:8060 (this phone's direct address: " +
-                            "$myAddr). Test keypress VolumeUp returned " +
-                            "HTTP $code. Watch the TV volume.")
-                        toast("Direct link works: $ip")
-                    }
-                    return@execute
-                }
-            }
-            runOnUiThread {
-                setStatus("Direct link is up (this phone: $myAddr) but " +
-                    "no Roku answered on port 8060 at: " +
-                    candidates.joinToString(", ") +
-                    ". The TV does not expose remote control on the " +
-                    "direct link.")
-            }
-        }
-    }
-
-    /** The .1 of the same subnet as the given address — the group
-     *  owner's address when the TV runs DHCP for the direct link. */
-    private fun gatewayOf(ip: InetAddress): String? {
-        val parts = ip.hostAddress?.split(".") ?: return null
-        if (parts.size != 4) return null
-        return "${parts[0]}.${parts[1]}.${parts[2]}.1"
-    }
-
-    /** What the probe sends its traffic over: the phone's address on
-     *  the direct link, plus the framework Network when one exists. */
-    private data class P2pTarget(val localIp: InetAddress, val network: Network?)
-
-    /** Find the direct link: first as a framework Network (interface
-     *  p2p*, or holding a 192.168.49.x address), then as a raw network
-     *  interface — the DeX-formed group is not always exposed as a
-     *  Network. Null when no direct link is up. */
-    private fun findP2pTarget(): P2pTarget? {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        for (n in cm.allNetworks) {
-            val lp = cm.getLinkProperties(n) ?: continue
-            val iface = lp.interfaceName ?: ""
-            val addrs = lp.linkAddresses.mapNotNull { it.address }
-                .filterIsInstance<Inet4Address>()
-            val local = addrs.firstOrNull() ?: continue
-            if (iface.startsWith("p2p") ||
-                addrs.any { it.hostAddress?.startsWith("192.168.49.") == true }) {
-                return P2pTarget(local, n)
-            }
-        }
-        try {
-            val ifaces = NetworkInterface.getNetworkInterfaces()
-            while (ifaces.hasMoreElements()) {
-                val ni = ifaces.nextElement()
-                val addrs = ni.inetAddresses.asSequence()
-                    .filterIsInstance<Inet4Address>().toList()
-                val local = addrs.firstOrNull() ?: continue
-                if (ni.name.startsWith("p2p") ||
-                    addrs.any { it.hostAddress?.startsWith("192.168.49.") == true }) {
-                    return P2pTarget(local, null)
-                }
-            }
-        } catch (e: Exception) {
-        }
-        return null
-    }
-
-    /** One-line list of the phone's network interfaces and their IPv4
-     *  addresses, for the "no link found" message. */
-    private fun describeInterfaces(): String {
-        return try {
-            NetworkInterface.getNetworkInterfaces().asSequence()
-                .map { ni ->
-                    ni.name + ":" + ni.inetAddresses.asSequence()
-                        .filterIsInstance<Inet4Address>()
-                        .joinToString(",") { it.hostAddress ?: "?" }
-                }
-                .joinToString(" | ")
-                .ifEmpty { "none" }
-        } catch (e: Exception) {
-            "unknown"
-        }
-    }
-
-    /** device-info check sent over the direct link, not the default. */
-    private fun isRokuOn(ip: String, target: P2pTarget): Boolean {
-        return if (target.network != null) {
-            try {
-                val url = URL("http://$ip:8060/query/device-info")
-                val conn = target.network.openConnection(url) as HttpURLConnection
-                conn.connectTimeout = 2500
-                conn.readTimeout = 2500
-                conn.requestMethod = "GET"
-                val body = conn.inputStream.bufferedReader().readText()
-                conn.responseCode == 200 && body.contains("device-info")
-            } catch (e: Exception) {
-                false
-            }
-        } else {
-            val (code, body) = httpRaw(ip, "GET", "/query/device-info", target.localIp)
-            code == 200 && body.contains("device-info")
-        }
-    }
-
-    /** One keypress sent over the direct link. Returns the HTTP code,
-     *  or -1 when the connection itself failed. */
-    private fun postOn(path: String, ip: String, target: P2pTarget): Int {
-        return if (target.network != null) {
-            try {
-                val url = URL("http://$ip:8060$path")
-                val conn = target.network.openConnection(url) as HttpURLConnection
-                conn.connectTimeout = 3000
-                conn.readTimeout = 3000
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.outputStream.use { it.write(ByteArray(0)) }
-                conn.responseCode
-            } catch (e: Exception) {
-                -1
-            }
-        } else {
-            httpRaw(ip, "POST", path, target.localIp).first
-        }
-    }
-
-    /** Plain HTTP over a socket bound to the direct link's address.
-     *  Used when the framework exposes no Network for the link (as
-     *  with a DeX-formed group). Returns (status code, body). */
-    private fun httpRaw(
-        ip: String,
-        method: String,
-        path: String,
-        localIp: InetAddress
-    ): Pair<Int, String> {
-        return try {
-            val sock = Socket()
-            sock.bind(InetSocketAddress(localIp, 0))
-            sock.connect(InetSocketAddress(ip, 8060), 3000)
-            sock.soTimeout = 3000
-            val req = "$method $path HTTP/1.1\r\n" +
-                "Host: $ip:8060\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-            sock.getOutputStream().write(req.toByteArray(Charsets.UTF_8))
-            val body = sock.getInputStream().bufferedReader().readText()
-            sock.close()
-            val code = Regex("HTTP/1\\.1 (\\d+)").find(body)
-                ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
-            code to body
-        } catch (e: Exception) {
-            -1 to ""
-        }
-    }
-
-    /** Entry point for the "Test direct link" button. */
-    private fun testDirectLink() {
-        ensurePermissionThen { probe() }
-    }
-
     private fun isRoku(ip: String): Boolean {
         return try {
             val conn = URL("http://$ip:8060/query/device-info")
                 .openConnection() as HttpURLConnection
-            conn.connectTimeout = 2500
-            conn.readTimeout = 2500
+            conn.connectTimeout = 1500
+            conn.readTimeout = 1500
             conn.requestMethod = "GET"
             val body = conn.inputStream.bufferedReader().readText()
             conn.responseCode == 200 && body.contains("device-info")
         } catch (e: Exception) {
             false
         }
+    }
+
+    // ---- Connected indicator (v3.30) ---------------------------------------
+
+    /** Ask the TV if it is there and colour the dot under the
+     *  title. Runs on the executor; only touches the UI when the
+     *  answer changes, so the dot does not flicker. */
+    private fun checkConnected() {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) {
+            showConnected(false)
+            return
+        }
+        connectExecutor.execute {
+            val ok = isRoku(ip)
+            if (ok) {
+                // Remember the working TV address for the
+                // lock-screen controls.
+                prefs().edit().putString("tv_ip", ip).apply()
+            }
+            runOnUiThread { showConnected(ok) }
+        }
+    }
+
+    private fun showConnected(connected: Boolean) {
+        if (lastConnected == connected) return
+        lastConnected = connected
+        if (connected) {
+            connectedText.text = "● Connected"
+            connectedText.setTextColor(
+                ContextCompat.getColor(this, R.color.success_green))
+        } else {
+            connectedText.text = "● Not connected"
+            connectedText.setTextColor(
+                android.graphics.Color.parseColor("#FFCDD2"))
+        }
+    }
+
+    // ---- Help (v3.30) ------------------------------------------------------
+
+    /** Built-in instructions, so a new user is not stuck without
+     *  anyone to ask. Plain language, no internet needed. */
+    private fun showHelp() {
+        val text = TextView(this).apply {
+            text = HELP_TEXT
+            textSize = 15f
+            setPadding(48, 32, 48, 32)
+        }
+        val scroll = ScrollView(this).apply { addView(text) }
+        AlertDialog.Builder(this)
+            .setTitle("Help")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     // ---- Auto-discovery (v3.0) -------------------------------------------
@@ -770,7 +537,7 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(ContextCompat.getColor(
                         this@MainActivity, R.color.text_primary))
                     textSize = 15f
-                    setBackgroundResource(R.drawable.btn_dark)
+                    setBackgroundResource(R.drawable.btn_sunset_purple)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, height).apply {
                         this.topMargin = topMargin
@@ -786,6 +553,9 @@ class MainActivity : AppCompatActivity() {
     private fun selectDevice(device: RokuDevice) {
         targetIp = device.ip
         ipField.setText(device.ip)
+        prefs().edit().putString("tv_ip", device.ip).apply()
+        lastConnected = null
+        checkConnected()
         saveDevice(device)
         setStatus("Connected to ${device.name} (${device.ip}) — remote buttons are live.")
         findViewById<LinearLayout>(R.id.statusPanel).visibility = View.GONE
@@ -977,15 +747,16 @@ class MainActivity : AppCompatActivity() {
     // set-audio-output is accepted (the TV shows its headphone
     // icon) but no RTP arrived, so v3.6 tries Roam's NCLI-first
     // flow. Only a real test on the TV proves it.
-    // v3.17: the headphones button shows whether private
-    // listening is on — purple while listening, dark grey
-    // when off. Called when the service starts/stops, when
-    // it ends on its own (via the status broadcast), and in
-    // onResume to sync with the service's real state.
+    // The headphones button shows whether private listening
+    // is on — orange while listening, pink when off (v3.30
+    // sunset look). Called when the service starts/stops,
+    // when it ends on its own (via the status broadcast), and
+    // in onResume to sync with the service's real state.
     private fun updatePrivateListeningButton(listening: Boolean) {
         findViewById<ImageButton>(R.id.privateListeningButton)
             .setBackgroundResource(
-                if (listening) R.drawable.btn_primary else R.drawable.btn_dark
+                if (listening) R.drawable.btn_sunset_orange
+                else R.drawable.btn_sunset_pink
             )
     }
 
@@ -1422,5 +1193,60 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopServers() {
         MediaServerService.stop(this)
+    }
+
+    companion object {
+        private val HELP_TEXT = """
+            GETTING CONNECTED
+
+            This app talks straight to your Roku TV over your local network. No account, no internet needed. It works two ways:
+
+            1. Phone hotspot (no home Wi-Fi): turn on your phone's hotspot, connect the TV to it (TV Settings, then Network), then open this app.
+            2. Home Wi-Fi: connect the phone and the TV to the same Wi-Fi.
+
+            Then tap "Show status & TV IP" and "Find Rokus". Tap your TV in the list and the remote is live. The dot under the title turns green when the app can reach the TV.
+
+            One TV setting matters: on the TV, go to Settings, then System, then Advanced system settings, then "Control by mobile apps", and set it to Enabled. If it is off, the buttons will not work.
+
+            THE REMOTE
+
+            Power, Home, Back, the arrow pad with OK in the middle, volume, mute, play/pause, rewind, fast-forward, instant replay and options all work like the physical remote. The app buttons open Netflix, Disney+, YouTube and Paramount+ on the TV. Live TV opens the TV tuner.
+
+            VOICE AND KEYBOARD
+
+            Tap the microphone and speak: "Netflix", "volume up", "set volume to 20", "pause", "home" and more. Anything it does not recognise gets typed into the TV's search box.
+
+            Tap the keyboard button to type on the TV. Letters go to the TV as you type them. Tap the keyboard button again to hide it.
+
+            PLAY MOVIE
+
+            Play a movie file from this phone on the TV, with no mirroring and no internet:
+
+            1. Tap "Play Movie", then "Choose movie file(s)" and pick your movie.
+            2. Tap "Share as DLNA server".
+            3. On the TV, open Roku Media Player, pick "Roku Direct Remote Media Server", and play the movie.
+
+            You can lock the phone while the movie plays — sharing keeps going. The remote's Play, Rev and Fwd buttons pause and seek. Stop with "Stop sharing".
+
+            PRIVATE LISTENING
+
+            Tap the headphones button and the TV sound plays through your phone instead — good with earphones at night. Tap it again to stop. It keeps playing with the phone locked.
+
+            LOCK SCREEN CONTROLS
+
+            While the app is open, a notification puts Mute, Volume, and Play/Pause buttons on your lock screen. Tap Stop on that notification to remove them; reopening the app brings them back.
+
+            IF SOMETHING DOES NOT WORK
+
+            TV not found: make sure the TV is on and on the same hotspot or Wi-Fi as the phone, then tap Find Rokus again. "Scan the network instead" is a slower backup scan.
+
+            Buttons do nothing: check the dot is green, and check "Control by mobile apps" is Enabled on the TV (see above).
+
+            Movie not showing on the TV: make sure you tapped "Share as DLNA server" first, then look in Roku Media Player under "Roku Direct Remote Media Server".
+
+            The official Roku app cannot do the hotspot trick — that is why this app exists.
+
+            If the app saves you buying a remote, the coffee button at the bottom is appreciated.
+        """.trimIndent()
     }
 }

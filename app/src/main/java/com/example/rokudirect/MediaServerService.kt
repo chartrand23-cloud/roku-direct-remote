@@ -147,7 +147,15 @@ class MediaServerService : Service() {
         @Volatile var httpPort: Int = 8080
             private set
 
+        // v3.30: the movies being shared, so MainActivity can
+        // restore its chosen-movie list after rotation or
+        // recreation instead of saying "No movie chosen yet"
+        // while sharing is still running.
+        @Volatile var currentMovies: List<PickedMovie> = emptyList()
+            private set
+
         fun start(context: Context, movies: List<PickedMovie>, tvIp: String?) {
+            currentMovies = movies
             val intent = Intent(context, MediaServerService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TV_IP, tvIp)
@@ -167,6 +175,7 @@ class MediaServerService : Service() {
         }
 
         fun stop(context: Context) {
+            currentMovies = emptyList()
             val intent = Intent(context, MediaServerService::class.java).apply {
                 action = ACTION_STOP
             }
