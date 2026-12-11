@@ -52,7 +52,7 @@
         android:layout_marginTop="8dp"
         android:layout_weight="1"
         android:orientation="horizontal">
-        <View android:layout_width="0dp"
+        <TextView android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1" />
         <TextView android:id="@+id/widgetUp" android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1"
@@ -60,7 +60,7 @@
             android:background="@drawable/btn_sunset_purple"
             android:gravity="center" android:text="▲"
             android:textColor="@color/text_primary" android:textSize="18sp" />
-        <View android:layout_width="0dp"
+        <TextView android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1" />
     </LinearLayout>
 
@@ -95,7 +95,7 @@
         android:layout_marginTop="8dp"
         android:layout_weight="1"
         android:orientation="horizontal">
-        <View android:layout_width="0dp"
+        <TextView android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1" />
         <TextView android:id="@+id/widgetDown" android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1"
@@ -103,7 +103,7 @@
             android:background="@drawable/btn_sunset_pink"
             android:gravity="center" android:text="▼"
             android:textColor="@color/text_primary" android:textSize="18sp" />
-        <View android:layout_width="0dp"
+        <TextView android:layout_width="0dp"
             android:layout_height="match_parent" android:layout_weight="1" />
     </LinearLayout>
 
