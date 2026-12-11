@@ -3,17 +3,20 @@
     <color name="roku_purple">#662D91</color>
     <color name="roku_purple_light">#8E44AD</color>
     <color name="roku_accent">#9B59D0</color>
-    <color name="app_bg">#0E0C12</color>
-    <color name="card_bg">#1C1822</color>
-    <color name="card_bg_light">#2E2838</color>
+    <!-- v3.30 sunset look: the screen background is the bg_sunset
+         gradient (purple to orange); these are the fallback and
+         text colours that read well on it. -->
+    <color name="app_bg">#4A148C</color>
+    <color name="card_bg">#2E1A0033</color>
+    <color name="card_bg_light">#40FFFFFF</color>
     <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#D8D2E4</color>
-    <color name="text_muted">#9A93A8</color>
+    <color name="text_secondary">#FCE4EC</color>
+    <color name="text_muted">#F8BBD0</color>
     <color name="netflix_red">#E50914</color>
     <color name="prime_blue">#00A8E1</color>
-    <color name="success_green">#2ECC71</color>
+    <color name="success_green">#69F0AE</color>
     <color name="accent_teal">#1DB9A0</color>
     <color name="button_dark">#2E2838</color>
-    <color name="divider">#2A2531</color>
+    <color name="divider">#40FFFFFF</color>
     <color name="touchpad_bg">#17131D</color>
 </resources>
