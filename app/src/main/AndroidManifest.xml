@@ -54,5 +54,14 @@
             android:name=".PrivateListeningService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- v3.29: the DLNA / HTTP movie server runs as a
+             foreground service (mediaPlayback) so sharing keeps
+             going with the screen off / locked, with wake, Wi-Fi
+             and multicast locks while it runs. Not exported. -->
+        <service
+            android:name=".MediaServerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>
