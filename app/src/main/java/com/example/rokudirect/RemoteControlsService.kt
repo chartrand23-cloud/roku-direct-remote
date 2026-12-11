@@ -8,9 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -18,23 +20,59 @@ import java.util.concurrent.Executors
 /**
  * v3.30: simple lock-screen controls.
  *
- * A small foreground service whose notification carries the
- * buttons people reach for without unlocking the phone:
- * Mute, Volume down, Play/Pause, Volume up, and Stop.
- * The notification is public, so the buttons show and work
- * on the lock screen.
+ * A small foreground service with a media session, so Android
+ * puts a proper media card on the lock screen — like a radio
+ * app — with Mute, Volume down, Play/Pause, Volume up and
+ * Stop buttons that work without unlocking. (A plain
+ * notification's buttons hide on the lock screen; the media
+ * card is the one that shows.)
  *
  * MainActivity starts it when the app opens. It stays until
- * Stop is tapped on the notification; reopening the app
- * brings it back. The TV address is read from the "tv_ip"
- * preference at tap time, so it always aims at the TV the
- * app last connected to.
+ * Stop is tapped; reopening the app brings it back. The TV
+ * address is read from the "tv_ip" preference at tap time,
+ * so it always aims at the TV the app last connected to.
  */
 class RemoteControlsService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private var mediaSession: MediaSession? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        mediaSession = MediaSession(this, "DirectRemoteControls").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = sendKey("Play")
+                override fun onPause() = sendKey("Play")
+                override fun onSkipToNext() = sendKey("VolumeUp")
+                override fun onSkipToPrevious() = sendKey("VolumeDown")
+                override fun onStop() = stopControls()
+            })
+            setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE,
+                        "Direct Remote for Roku TV")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST,
+                        "Lock screen controls")
+                    .build()
+            )
+            setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 0, 1f)
+                    .setActions(
+                        PlaybackState.ACTION_PLAY or
+                            PlaybackState.ACTION_PAUSE or
+                            PlaybackState.ACTION_PLAY_PAUSE or
+                            PlaybackState.ACTION_SKIP_TO_NEXT or
+                            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                            PlaybackState.ACTION_STOP
+                    )
+                    .build()
+            )
+            isActive = true
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -43,8 +81,7 @@ class RemoteControlsService : Service() {
                 if (!key.isNullOrEmpty()) sendKey(key)
             }
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopControls()
                 return START_NOT_STICKY
             }
         }
@@ -61,6 +98,21 @@ class RemoteControlsService : Service() {
             startForeground(NOTIF_ID, notification)
         }
         return START_STICKY
+    }
+
+    private fun stopControls() {
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        mediaSession?.isActive = false
+        mediaSession?.release()
+        mediaSession = null
+        super.onDestroy()
     }
 
     private fun sendKey(key: String) {
@@ -86,7 +138,7 @@ class RemoteControlsService : Service() {
     }
 
     private fun keyAction(icon: Int, label: String, key: String, requestCode: Int):
-            NotificationCompat.Action {
+            Notification.Action {
         val intent = Intent(this, RemoteControlsService::class.java).apply {
             action = ACTION_KEY
             putExtra(EXTRA_KEY, key)
@@ -95,7 +147,7 @@ class RemoteControlsService : Service() {
             this, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Action(icon, label, pending)
+        return Notification.Action.Builder(icon, label, pending).build()
     }
 
     private fun buildNotification(): Notification {
@@ -127,14 +179,18 @@ class RemoteControlsService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val style = Notification.MediaStyle()
+            .setShowActionsInCompactView(0, 1, 2)
+        mediaSession?.let { style.setMediaSession(it.sessionToken) }
+
+        return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_play_pause)
             .setContentTitle("Direct Remote for Roku TV")
-            .setContentText("Tap to open the remote")
+            .setContentText("Lock screen controls")
             .setContentIntent(openIntent)
             .setOngoing(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setStyle(style)
             .addAction(keyAction(
                 R.drawable.ic_volume_mute, "Mute", "VolumeMute", 1))
             .addAction(keyAction(
@@ -143,8 +199,9 @@ class RemoteControlsService : Service() {
                 R.drawable.ic_play_pause, "Play/Pause", "Play", 3))
             .addAction(keyAction(
                 R.drawable.ic_volume_up, "Vol +", "VolumeUp", 4))
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel,
-                "Stop", stopIntent)
+            .addAction(Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Stop", stopIntent).build())
             .build()
     }
 
