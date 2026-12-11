@@ -477,7 +477,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. Choose a movie file on this phone. 2. Tap 'Play on TV' — it tries Roku's Play on Roku app. If that opens then exits, tap 'Share as DLNA server', then on the TV open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. Keep this app open while sharing."
+                android:text="1. Choose a movie file on this phone. 2. Tap 'Share as DLNA server'. 3. On the TV, open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. You can lock the phone while sharing — it keeps going. Stop with 'Stop sharing'."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
@@ -563,7 +563,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-                    android:text="Direct Remote for Roku TV  •  v3.28"
+                    android:text="Direct Remote for Roku TV  •  v3.29"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 
