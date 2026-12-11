@@ -1,14 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-feature
-        android:name="android.hardware.wifi.direct"
-        android:required="false" />
-
    <!-- v1.7 Voice control: microphone for speech recognition. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -22,12 +17,15 @@
     <!-- v3.17: foreground service holds a partial wake lock so
          private listening survives the screen going off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission
-        android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:usesPermissionFlags="neverForLocation" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="32" />
+    <!-- v3.30: lock-screen controls, movie sharing and private
+         listening all use notifications; Android 13+ needs this
+         permission for them to show. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v3.30: the Wi-Fi Direct test and its permissions
+         (NEARBY_WIFI_DEVICES, ACCESS_FINE_LOCATION,
+         CHANGE_WIFI_STATE, wifi.direct feature) are removed.
+         The TV does not expose remote control on the direct
+         link; hotspot and home Wi-Fi are how the app works. -->
 
     <application
         android:allowBackup="true"
@@ -61,6 +59,15 @@
              and multicast locks while it runs. Not exported. -->
         <service
             android:name=".MediaServerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- v3.30: lock-screen controls — a foreground service
+             whose public notification carries Mute / Volume /
+             Play-Pause buttons that work without unlocking.
+             Not exported. -->
+        <service
+            android:name=".RemoteControlsService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
     </application>
