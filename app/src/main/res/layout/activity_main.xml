@@ -586,7 +586,7 @@
                 android:background="@drawable/btn_sunset_orange"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
-                android:text="?  Help"
+                android:text="\?  Help"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
