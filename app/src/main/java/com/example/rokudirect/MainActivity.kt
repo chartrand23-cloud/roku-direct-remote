@@ -180,7 +180,7 @@ class MainActivity : AppCompatActivity() {
         // and home Wi-Fi paths below are how the app works.
 
         // Remote buttons: key name is the ECP key value.
-        bindKey(R.id.powerButton, "PowerOff")   // toggles via TV; see note below
+        findViewById<View>(R.id.powerButton).setOnClickListener { togglePower() }
         bindKey(R.id.homeButton, "Home")
         bindKey(R.id.backButton, "Back")
         bindKey(R.id.upButton, "Up")
@@ -289,6 +289,20 @@ class MainActivity : AppCompatActivity() {
         }
         if (pickedMovies.isEmpty() && MediaServerService.isRunning) {
             pickedMovies.addAll(MediaServerService.currentMovies)
+        }
+        // Reconnect fix: if Android killed the app while it was
+        // in the background, targetIp and the IP field come back
+        // empty and the remote looks disconnected until the TV
+        // button is tapped again. The widget/lock-screen controls
+        // kept working because they read the saved tv_ip pref.
+        // Restore from that same pref so the app reconnects on
+        // its own when reopened.
+        if (targetIp.isNullOrEmpty()) {
+            val savedIp = prefs().getString("tv_ip", null)
+            if (!savedIp.isNullOrEmpty()) {
+                targetIp = savedIp
+                if (ipField.text.isNullOrEmpty()) ipField.setText(savedIp)
+            }
         }
         updateMovieText()
         updateServerText()
@@ -509,8 +523,11 @@ class MainActivity : AppCompatActivity() {
         if (existing >= 0) foundDevices[existing] = device
         else foundDevices.add(device)
         foundDevices.sortBy { it.name }
-        val set = foundDevices.map { "${it.name}\u001f${it.ip}" }.toSet()
-        prefs().edit().putStringSet("saved_rokus", set).apply()
+        val saved = foundDevices
+            .map { "${it.name}\u001f${it.ip}" }.toSet()
+        prefs().edit()
+            .putStringSet("saved_rokus", saved)
+            .apply()
         refreshFoundDevicesList()
     }
 
@@ -549,7 +566,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Use this Roku from now on: set the IP, remember it, hide the panel. */
+    /** Use this TV from now on: set the IP, remember it, hide the panel. */
     private fun selectDevice(device: RokuDevice) {
         targetIp = device.ip
         ipField.setText(device.ip)
@@ -712,7 +729,7 @@ class MainActivity : AppCompatActivity() {
                         scanning = false
                         runOnUiThread {
                             scanStatusText.text = if (foundDevices.isEmpty()) {
-                                "No Rokus found on this network — check the TV is on " +
+                                "No Roku(s) found on this network — check the TV is on " +
                                     "and on the same Wi-Fi, or enter the IP below."
                             } else {
                                 "Network scan finished — found " +
@@ -735,6 +752,40 @@ class MainActivity : AppCompatActivity() {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         post("/keypress/$key", ip)
+    }
+
+    // v3.31: power is a toggle. The button used to send PowerOff
+    // every time, so it turned the TV off but never back on.
+    // Ask the TV its power mode first: on -> PowerOff, anything
+    // else -> PowerOn. (Waking needs the TV still listening on
+    // the network while off — Settings > System > Power >
+    // Fast TV start on the TV.)
+    private fun togglePower() {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        executor.execute {
+            val powerMode = try {
+                val conn = URL("http://$ip:8060/query/device-info")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                if (conn.responseCode != 200) null
+                else Regex("<power-mode>([^<]+)</power-mode>")
+                    .find(conn.inputStream.bufferedReader().readText())
+                    ?.groupValues?.get(1)
+            } catch (e: Exception) { null }
+            val key = if (powerMode == "PowerOn") "PowerOff" else "PowerOn"
+            val code = postCode("/keypress/$key", ip)
+            runOnUiThread {
+                setStatus(
+                    if (code in 200..299) "Sent $key to $ip — HTTP $code"
+                    else "Power: TV at $ip did not answer. If it is off, " +
+                        "turn on Fast TV start in the TV's power settings."
+                )
+                checkConnected()
+            }
+        }
     }
 
     // v3.5: private listening — REAL TV audio on the phone. The
