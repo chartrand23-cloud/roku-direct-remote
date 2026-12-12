@@ -995,27 +995,13 @@ class MainActivity : AppCompatActivity() {
         executor.execute {
             val ip = targetIp ?: ipField.text?.toString()?.trim()
                 ?: return@execute
-            // v3.32: hold instead of tap. 150 individual presses
-            // took forever; holding ramps fast. Hold VolumeDown
-            // long enough to reach zero from anywhere, then hold
-            // VolumeUp for most of the climb and finish with
-            // single taps so it lands on the number asked for.
-            // VOL_HOLD_MS_PER_STEP is tuned on Louis's TV.
-            postCode("/keydown/VolumeDown", ip)
-            Thread.sleep(3000)
-            postCode("/keyup/VolumeDown", ip)
-            Thread.sleep(150)
-            val tapSteps = minOf(target, 5)
-            val holdSteps = target - tapSteps
-            if (holdSteps > 0) {
-                postCode("/keydown/VolumeUp", ip)
-                Thread.sleep(holdSteps * VOL_HOLD_MS_PER_STEP)
-                postCode("/keyup/VolumeUp", ip)
-                Thread.sleep(150)
-            }
-            repeat(tapSteps) {
-                postCode("/keypress/VolumeUp", ip); Thread.sleep(60)
-            }
+            // v3.32: hold test verdict (Louis's TV, 2026-12-12):
+            // asked 15, landed 8 — the TV's hold ramp is slower
+            // than tapping, so holds are out. Fast taps instead:
+            // same exact count as before, much shorter pause
+            // between presses.
+            repeat(100) { postCode("/keypress/VolumeDown", ip); Thread.sleep(10) }
+            repeat(target) { postCode("/keypress/VolumeUp", ip); Thread.sleep(10) }
             runOnUiThread { setStatus("Volume set to $target") }
         }
     }
@@ -1266,10 +1252,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        // v3.32: milliseconds of held VolumeUp per volume step,
-        // for voice "set volume to N". First guess; tune from
-        // Louis's TV test (asked number vs landed number).
-        private const val VOL_HOLD_MS_PER_STEP = 45L
         private val HELP_TEXT = """
             GETTING CONNECTED
 
