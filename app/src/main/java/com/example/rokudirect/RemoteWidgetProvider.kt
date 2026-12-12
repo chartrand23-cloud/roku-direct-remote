@@ -43,7 +43,23 @@ class RemoteWidgetProvider : AppWidgetProvider() {
         val pending = goAsync()
         thread {
             try {
-                val conn = URL("http://$ip:8060/keypress/$key")
+                // v3.31: power toggles — ask the TV its power
+                // mode, then send PowerOff or PowerOn to match.
+                val actualKey = if (key != "PowerToggle") key else {
+                    val powerMode = try {
+                        val conn = URL("http://$ip:8060/query/device-info")
+                            .openConnection() as HttpURLConnection
+                        conn.connectTimeout = 3000
+                        conn.readTimeout = 3000
+                        conn.requestMethod = "GET"
+                        if (conn.responseCode != 200) null
+                        else Regex("<power-mode>([^<]+)</power-mode>")
+                            .find(conn.inputStream.bufferedReader().readText())
+                            ?.groupValues?.get(1)
+                    } catch (e: Exception) { null }
+                    if (powerMode == "PowerOn") "PowerOff" else "PowerOn"
+                }
+                val conn = URL("http://$ip:8060/keypress/$actualKey")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 3000
                 conn.readTimeout = 3000
@@ -63,7 +79,7 @@ class RemoteWidgetProvider : AppWidgetProvider() {
     private fun buildViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_remote)
         val buttons = mapOf(
-            R.id.widgetPower to "PowerOff",
+            R.id.widgetPower to "PowerToggle",
             R.id.widgetHome to "Home",
             R.id.widgetBack to "Back",
             R.id.widgetUp to "Up",
