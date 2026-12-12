@@ -25,6 +25,10 @@ no router, no home internet needed.
   opening apps and setting the volume by number.
 - **On-screen keyboard** — type into the TV's search and text
   fields from your phone.
+- **Home screen & lock screen widget** — the full sunset remote
+  as a widget, no need to open the app. On Samsung phones, Good
+  Lock can put the widget on the lock screen, and there are
+  lock-screen play/pause controls too.
 
 ## How it works
 
@@ -40,22 +44,21 @@ universal IR remote (about $5–10) is the answer, not an app.
 
 ## Get the app
 
-No computer or Android Studio needed — GitHub builds it for you.
+Download the latest release — no GitHub account needed:
 
-1. Go to the **Actions** tab, open the latest green **Build APK**
-   run, and download the artifact you want from **Artifacts**:
-   - `roku-direct-remote-apk` — debug build, for testing.
-   - `roku-direct-remote-apk-release` — signed release build.
-     This is the one to keep. (If you have the debug build
-     installed, uninstall it first — the release build is signed
-     with a different key, so it cannot install over the debug
-     one. After that, updates install over it normally.)
+**https://github.com/chartrand23-cloud/roku-direct-remote/releases/tag/v3.30**
+
+1. Download **app-release.apk** from that page. (If you have the
+   debug build installed, uninstall it first — the release build
+   is signed with a different key, so it cannot install over the
+   debug one. After that, updates install over it normally.)
 2. On your phone, open the downloaded file. Allow **Install
    unknown apps** for the app opening it (Files / Chrome) if
    asked, then Install.
 3. Open **Direct Remote for Roku TV**, grant the nearby-devices
    permission, tap **Find Rokus**, tap your TV in the list, and
-   try **Vol +**.
+   try **Vol +**. Allow notifications when asked, or the
+   lock-screen controls will not show.
 
 Release builds are signed with a private key that lives outside
 this repo (GitHub Actions secrets). The keystore file itself is
