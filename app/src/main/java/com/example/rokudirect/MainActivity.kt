@@ -995,8 +995,27 @@ class MainActivity : AppCompatActivity() {
         executor.execute {
             val ip = targetIp ?: ipField.text?.toString()?.trim()
                 ?: return@execute
-            repeat(100) { postCode("/keypress/VolumeDown", ip); Thread.sleep(50) }
-            repeat(target) { postCode("/keypress/VolumeUp", ip); Thread.sleep(50) }
+            // v3.32: hold instead of tap. 150 individual presses
+            // took forever; holding ramps fast. Hold VolumeDown
+            // long enough to reach zero from anywhere, then hold
+            // VolumeUp for most of the climb and finish with
+            // single taps so it lands on the number asked for.
+            // VOL_HOLD_MS_PER_STEP is tuned on Louis's TV.
+            postCode("/keydown/VolumeDown", ip)
+            Thread.sleep(3000)
+            postCode("/keyup/VolumeDown", ip)
+            Thread.sleep(150)
+            val tapSteps = minOf(target, 5)
+            val holdSteps = target - tapSteps
+            if (holdSteps > 0) {
+                postCode("/keydown/VolumeUp", ip)
+                Thread.sleep(holdSteps * VOL_HOLD_MS_PER_STEP)
+                postCode("/keyup/VolumeUp", ip)
+                Thread.sleep(150)
+            }
+            repeat(tapSteps) {
+                postCode("/keypress/VolumeUp", ip); Thread.sleep(60)
+            }
             runOnUiThread { setStatus("Volume set to $target") }
         }
     }
@@ -1247,6 +1266,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        // v3.32: milliseconds of held VolumeUp per volume step,
+        // for voice "set volume to N". First guess; tune from
+        // Louis's TV test (asked number vs landed number).
+        private const val VOL_HOLD_MS_PER_STEP = 45L
         private val HELP_TEXT = """
             GETTING CONNECTED
 
