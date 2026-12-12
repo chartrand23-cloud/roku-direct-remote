@@ -365,17 +365,38 @@ class SamsungTv(private val appName: String = "Direct Remote") {
 
         /** Blocking check: does a Samsung TV answer at [ip]?
          *  Call from a background thread. */
-        fun isSamsung(ip: String): Boolean {
+        fun isSamsung(ip: String): Boolean = fetchName(ip, 1500) != null
+
+        /** PROTOTYPE discovery probe: GET /api/v2/ on port 8001
+         *  and pull the TV's name + model out of the JSON.
+         *  Returns a display label like
+         *  "Samsung — Living Room TV (QN55Q80C)", or null if
+         *  this address is not a Samsung TV. Blocking; call
+         *  from a background thread. Short timeout so the
+         *  subnet sweep stays fast. */
+        fun fetchName(ip: String, timeoutMs: Int = 300): String? {
             return try {
                 val conn = URL("http://$ip:8001/api/v2/")
                     .openConnection() as HttpURLConnection
-                conn.connectTimeout = 1500
-                conn.readTimeout = 1500
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
                 conn.requestMethod = "GET"
+                if (conn.responseCode != 200) return null
                 val body = conn.inputStream.bufferedReader().readText()
-                conn.responseCode == 200 && body.contains("modelName")
+                if (!body.contains("modelName")) return null
+                val name = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(body)?.groupValues?.get(1)?.trim()
+                val model = Regex("\"modelName\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(body)?.groupValues?.get(1)?.trim()
+                when {
+                    !name.isNullOrEmpty() && !model.isNullOrEmpty() ->
+                        "Samsung — $name ($model)"
+                    !name.isNullOrEmpty() -> "Samsung — $name"
+                    !model.isNullOrEmpty() -> "Samsung — $model"
+                    else -> "Samsung TV"
+                }
             } catch (e: Exception) {
-                false
+                null
             }
         }
     }

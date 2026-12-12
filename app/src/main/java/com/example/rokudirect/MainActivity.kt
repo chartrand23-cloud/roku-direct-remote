@@ -128,7 +128,10 @@ class MainActivity : AppCompatActivity() {
     // M-SEARCH with ST roku:ecp is the standard Roku discovery;
     // the subnet sweep is the fallback for links where multicast
     // does not reach the TV (e.g. phone-as-hotspot).
-    private data class RokuDevice(val name: String, val ip: String)
+    // PROTOTYPE: brand ("roku" / "samsung") rides along so a
+    // found/remembered TV reconnects in the right mode.
+    private data class RokuDevice(
+        val name: String, val ip: String, val brand: String = "roku")
 
     private lateinit var foundDevicesLayout: LinearLayout
     private lateinit var scanStatusText: TextView
@@ -506,22 +509,31 @@ class MainActivity : AppCompatActivity() {
      *  tap to reconnect without scanning every time. */
     private fun loadSavedDevices() {
         foundDevices.clear()
-        val saved = prefs().getStringSet("saved_rokus", emptySet()) ?: emptySet()
-        for (entry in saved) {
-            val sep = entry.indexOf('\u001f')
-            if (sep > 0) {
-                val name = entry.substring(0, sep)
-                val ip = entry.substring(sep + 1)
-                if (ip.isNotEmpty() && foundDevices.none { it.ip == ip }) {
-                    foundDevices.add(RokuDevice(name, ip))
+        // PROTOTYPE: Samsung TVs persist under their own key in
+        // the same name\u001fip format, so the existing
+        // saved_rokus entries load exactly as before.
+        for ((key, brand) in listOf("saved_rokus" to "roku",
+                "saved_samsungs" to "samsung")) {
+            val saved = prefs().getStringSet(key, emptySet()) ?: emptySet()
+            for (entry in saved) {
+                val sep = entry.indexOf('\u001f')
+                if (sep > 0) {
+                    val name = entry.substring(0, sep)
+                    val ip = entry.substring(sep + 1)
+                    if (ip.isNotEmpty() && foundDevices.none { it.ip == ip }) {
+                        foundDevices.add(RokuDevice(name, ip, brand))
+                    }
                 }
             }
         }
         foundDevices.sortBy { it.name }
         refreshFoundDevicesList()
         if (foundDevices.isNotEmpty()) {
-            scanStatusText.text =
+            scanStatusText.text = if (tvBrand() == "samsung") {
+                "Saved TV(s) — tap one to connect, or scan again."
+            } else {
                 "Saved Roku(s) — tap one to connect, or Find Rokus to scan again."
+            }
         }
     }
 
@@ -530,15 +542,24 @@ class MainActivity : AppCompatActivity() {
         if (existing >= 0) foundDevices[existing] = device
         else foundDevices.add(device)
         foundDevices.sortBy { it.name }
-        val set = foundDevices.map { "${it.name}\u001f${it.ip}" }.toSet()
-        prefs().edit().putStringSet("saved_rokus", set).apply()
+        // PROTOTYPE: each brand saves to its own key; the
+        // saved_rokus format is unchanged.
+        val rokus = foundDevices.filter { it.brand != "samsung" }
+            .map { "${it.name}\u001f${it.ip}" }.toSet()
+        val samsungs = foundDevices.filter { it.brand == "samsung" }
+            .map { "${it.name}\u001f${it.ip}" }.toSet()
+        prefs().edit()
+            .putStringSet("saved_rokus", rokus)
+            .putStringSet("saved_samsungs", samsungs)
+            .apply()
         refreshFoundDevicesList()
     }
 
     private fun addFoundDevice(device: RokuDevice) {
         val existing = foundDevices.indexOfFirst { it.ip == device.ip }
         if (existing >= 0) {
-            if (foundDevices[existing].name != device.name) saveDevice(device)
+            if (foundDevices[existing].name != device.name ||
+                foundDevices[existing].brand != device.brand) saveDevice(device)
         } else {
             saveDevice(device)
         }
@@ -570,11 +591,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Use this Roku from now on: set the IP, remember it, hide the panel. */
+    /** Use this TV from now on: set the IP, remember it, hide the panel. */
     private fun selectDevice(device: RokuDevice) {
         targetIp = device.ip
         ipField.setText(device.ip)
-        prefs().edit().putString("tv_ip", device.ip).apply()
+        // PROTOTYPE: brand follows the tapped device. tv_ip is
+        // only saved for Roku, so the lock-screen/widget
+        // controls (Roku ECP) never point at a Samsung.
+        val edit = prefs().edit().putString("tv_brand", device.brand)
+        if (device.brand != "samsung") edit.putString("tv_ip", device.ip)
+        edit.apply()
         lastConnected = null
         checkConnected()
         saveDevice(device)
@@ -615,6 +641,9 @@ class MainActivity : AppCompatActivity() {
      *  multicast socket to the hotspot / Wi-Fi interface, not the
      *  mobile-data default). Listens ~4 seconds for replies. */
     private fun startRokuScan() {
+        // PROTOTYPE: SSDP here only speaks Roku; Samsung TVs are
+        // found by the subnet sweep probing port 8001.
+        if (tvBrand() == "samsung") { startSubnetScan(); return }
         if (scanning) { toast("Already scanning…"); return }
         scanning = true
         scanStatusText.text = "Scanning…"
@@ -713,18 +742,27 @@ class MainActivity : AppCompatActivity() {
             return
         }
         scanning = true
+        // PROTOTYPE: in Samsung mode the sweep probes port 8001
+        // (Samsung /api/v2/) instead of Roku ECP; same threads
+        // and 300 ms timeout, Roku scan unchanged.
+        val brand = tvBrand()
+        val label = if (brand == "samsung") "Samsung TV(s)" else "Roku(s)"
         scanStatusText.text = "Scanning $prefix.1 – $prefix.254…"
         val remaining = AtomicInteger(254)
         for (last in 1..254) {
             val ip = "$prefix.$last"
             subnetExecutor.execute {
                 try {
-                    val name = fetchRokuName(ip, 300)
+                    val name = if (brand == "samsung") {
+                        SamsungTv.fetchName(ip, 300)
+                    } else {
+                        fetchRokuName(ip, 300)
+                    }
                     if (name != null) {
-                        addFoundDevice(RokuDevice(name, ip))
+                        addFoundDevice(RokuDevice(name, ip, brand))
                         runOnUiThread {
                             scanStatusText.text =
-                                "Found ${foundDevices.size} Roku(s) — tap one to connect."
+                                "Found ${foundDevices.count { it.brand == brand }} $label — tap one to connect."
                         }
                     }
                 } catch (ignored: Exception) {
@@ -732,12 +770,13 @@ class MainActivity : AppCompatActivity() {
                     if (remaining.decrementAndGet() == 0) {
                         scanning = false
                         runOnUiThread {
-                            scanStatusText.text = if (foundDevices.isEmpty()) {
-                                "No Rokus found on this network — check the TV is on " +
+                            scanStatusText.text = if (
+                                foundDevices.none { it.brand == brand }) {
+                                "No $label found on this network — check the TV is on " +
                                     "and on the same Wi-Fi, or enter the IP below."
                             } else {
                                 "Network scan finished — found " +
-                                    "${foundDevices.size} Roku(s). Tap one to connect."
+                                    "${foundDevices.count { it.brand == brand }} $label. Tap one to connect."
                             }
                         }
                     }
