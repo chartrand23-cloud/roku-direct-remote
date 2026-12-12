@@ -46,7 +46,7 @@ universal IR remote (about $5–10) is the answer, not an app.
 
 Download the latest release — no GitHub account needed:
 
-**https://github.com/chartrand23-cloud/roku-direct-remote/releases/tag/v3.30**
+**https://github.com/chartrand23-cloud/roku-direct-remote/releases/tag/v3.31**
 
 1. Download **app-release.apk** from that page. (If you have the
    debug build installed, uninstall it first — the release build
