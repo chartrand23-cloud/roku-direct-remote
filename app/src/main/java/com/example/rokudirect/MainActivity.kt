@@ -311,6 +311,20 @@ class MainActivity : AppCompatActivity() {
         if (pickedMovies.isEmpty() && MediaServerService.isRunning) {
             pickedMovies.addAll(MediaServerService.currentMovies)
         }
+        // Reconnect fix: if Android killed the app while it was
+        // in the background, targetIp and the IP field come back
+        // empty and the remote looks disconnected until the TV
+        // button is tapped again. The widget/lock-screen controls
+        // kept working because they read the saved tv_ip pref.
+        // Restore from that same pref so the app reconnects on
+        // its own when reopened.
+        if (targetIp.isNullOrEmpty()) {
+            val savedIp = prefs().getString("tv_ip", null)
+            if (!savedIp.isNullOrEmpty()) {
+                targetIp = savedIp
+                if (ipField.text.isNullOrEmpty()) ipField.setText(savedIp)
+            }
+        }
         updateMovieText()
         updateServerText()
 
