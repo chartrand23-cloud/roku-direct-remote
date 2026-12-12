@@ -55,6 +55,13 @@ class MainActivity : AppCompatActivity() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
+    // PROTOTYPE (local only, not in the public release): Samsung
+    // TV support. Brand lives in prefs ("tv_brand", default
+    // "roku"); long-press the connected indicator to toggle it
+    // for testing. Roku behaviour is unchanged when brand is
+    // "roku", which is the default.
+    private val samsungTv = SamsungTv()
+
     // v3.30: connected indicator — polls the TV every few seconds
     // while the app is on screen and colours the dot under the
     // title green (reachable) or red (not reachable).
@@ -167,6 +174,17 @@ class MainActivity : AppCompatActivity() {
 
         statusText = findViewById(R.id.statusText)
         connectedText = findViewById(R.id.connectedText)
+        // PROTOTYPE: long-press the connected indicator to switch
+        // the remote between Roku and Samsung for testing.
+        connectedText.setOnLongClickListener {
+            val next = if (tvBrand() == "samsung") "roku" else "samsung"
+            prefs().edit().putString("tv_brand", next).apply()
+            if (next == "roku") samsungTv.disconnect()
+            toast("PROTOTYPE: TV brand is now $next")
+            lastConnected = null
+            checkConnected()
+            true
+        }
         ipField = findViewById(R.id.ipField)
         movieText = findViewById(R.id.movieText)
         serverText = findViewById(R.id.serverText)
@@ -434,8 +452,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         connectExecutor.execute {
-            val ok = isRoku(ip)
-            if (ok) {
+            // PROTOTYPE: in Samsung mode the dot asks the Samsung
+            // info endpoint instead of Roku ECP.
+            val samsung = tvBrand() == "samsung"
+            val ok = if (samsung) SamsungTv.isSamsung(ip) else isRoku(ip)
+            if (ok && !samsung) {
                 // Remember the working TV address for the
                 // lock-screen controls.
                 prefs().edit().putString("tv_ip", ip).apply()
@@ -734,7 +755,61 @@ class MainActivity : AppCompatActivity() {
     private fun sendKey(key: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        // PROTOTYPE: Samsung mode sends the mapped KEY_* over the
+        // Samsung WebSocket instead of Roku ECP.
+        if (tvBrand() == "samsung") { samsungSendKey(key, ip); return }
         post("/keypress/$key", ip)
+    }
+
+    // ---- PROTOTYPE: Samsung TV -------------------------------------------
+
+    private fun tvBrand(): String =
+        prefs().getString("tv_brand", "roku") ?: "roku"
+
+    private fun samsungSendKey(rokuKey: String, ip: String) {
+        if (samsungTv.isConnected && samsungTv.connectedIp == ip) {
+            if (!samsungTv.sendRokuKey(rokuKey)) {
+                setStatus("Samsung: key $rokuKey not sent (no mapping or dropped).")
+            }
+            return
+        }
+        // Not connected yet: pair/connect first, then send the
+        // key once the TV confirms. First pairing shows an
+        // Allow prompt on the TV.
+        setStatus("Samsung: connecting to $ip… (accept the prompt on the TV if shown)")
+        val token = prefs().getString("samsung_token_$ip", null)
+        samsungTv.connect(ip, token,
+            onToken = { fresh ->
+                prefs().edit().putString("samsung_token_$ip", fresh).apply()
+            },
+            onStatus = { status ->
+                runOnUiThread {
+                    when (status) {
+                        "paired" -> {
+                            setStatus("Samsung: paired with $ip.")
+                            samsungTv.sendRokuKey(rokuKey)
+                        }
+                        "connected" ->
+                            setStatus("Samsung: connected to $ip, waiting for pairing…")
+                        "unauthorized" ->
+                            setStatus("Samsung: TV refused pairing — check its Device Connection Manager setting.")
+                        "disconnected" ->
+                            setStatus("Samsung: disconnected.")
+                        else -> setStatus("Samsung: $status")
+                    }
+                }
+            })
+    }
+
+    private fun samsungLaunchApp(rokuId: String, ip: String) {
+        val appId = SamsungTv.APP_MAP[rokuId]
+        if (appId == null) {
+            toast("PROTOTYPE: that app button has no Samsung mapping yet.")
+            return
+        }
+        samsungTv.launchApp(ip, appId) { code ->
+            runOnUiThread { setStatus("Samsung: launch app $appId — HTTP $code") }
+        }
     }
 
     // v3.5: private listening — REAL TV audio on the phone. The
@@ -1004,12 +1079,16 @@ class MainActivity : AppCompatActivity() {
             private fun launchApp(id: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        // PROTOTYPE: Samsung mode launches by Samsung app id.
+        if (tvBrand() == "samsung") { samsungLaunchApp(id, ip); return }
         post("/launch/$id", ip)
             }
 
     private fun launchApp(id: Int) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        // PROTOTYPE: Samsung mode launches by Samsung app id.
+        if (tvBrand() == "samsung") { samsungLaunchApp(id.toString(), ip); return }
         post("/launch/$id", ip)
     }
 
