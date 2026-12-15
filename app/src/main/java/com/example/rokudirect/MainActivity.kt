@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     // front of a keypress on the shared executor.
     private val connectExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var lastConnected: Boolean? = null
+    // v3.35: generation counter so a slow poll for an old IP
+    // cannot overwrite the dot after selecting a TV.
+    private val connectedCheckGen = AtomicInteger(0)
     private val connectedPoll = object : Runnable {
         override fun run() {
             checkConnected()
@@ -134,7 +137,8 @@ class MainActivity : AppCompatActivity() {
     // M-SEARCH with ST roku:ecp is the standard Roku discovery;
     // the subnet sweep is the fallback for links where multicast
     // does not reach the TV (e.g. phone-as-hotspot).
-    private data class RokuDevice(val name: String, val ip: String)
+    private data class RokuDevice(
+        val name: String, val ip: String, val identity: String = "")
 
     private lateinit var foundDevicesLayout: LinearLayout
     private lateinit var scanStatusText: TextView
@@ -219,13 +223,9 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.optionsButton, "Info")
         bindKey(R.id.replayButton, "InstantReplay")
 
-        findViewById<Button>(R.id.netflixButton).setOnClickListener { launchApp(12) }
-        findViewById<Button>(R.id.disneyButton).setOnClickListener { launchApp(291097) }
-        findViewById<Button>(R.id.youtubeButton).setOnClickListener { launchApp(837) }
-        findViewById<Button>(R.id.paramountButton).setOnClickListener { launchApp(31440) }
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
-        // v3.33: Mirror (Smart View), Input picker, Channels panel.
-        findViewById<Button>(R.id.mirrorButton).setOnClickListener { openMirror() }
+        // v3.35: single Apps button opens the channels panel;
+        // Mirror removed (Smart View demands hotspot off).
         findViewById<Button>(R.id.inputButton).setOnClickListener { showInputDialog() }
         findViewById<Button>(R.id.refreshChannelsButton).setOnClickListener { loadChannels() }
 
@@ -300,8 +300,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.channelsToggleButton).setOnClickListener {
             val show = channelsPanel.visibility != View.VISIBLE
             channelsPanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "▼  Channels"
-            else "▶  Channels"
+            (it as Button).text = if (show) "▼  Apps"
+            else "▶  Apps"
             if (show) loadChannels()
         }
         // v3.30: rotation fix. Rotating the phone rebuilds this
@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity() {
             if (savedInstanceState.getBoolean("channels_panel_open", false)) {
                 channelsPanel.visibility = View.VISIBLE
                 findViewById<Button>(R.id.channelsToggleButton).text =
-                    "▼  Channels"
+                    "▼  Apps"
                 loadChannels()
             }
         }
@@ -487,18 +487,24 @@ class MainActivity : AppCompatActivity() {
      *  answer changes, so the dot does not flicker. */
     private fun checkConnected() {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
+        val gen = connectedCheckGen.incrementAndGet()
         if (ip.isNullOrEmpty()) {
             showConnected(false)
             return
         }
         connectExecutor.execute {
             val ok = isRoku(ip)
+            // v3.35: ignore stale results (a newer check or a
+            // different target IP superseded this one).
+            if (gen != connectedCheckGen.get()) return@execute
+            val current = targetIp ?: ipField.text?.toString()?.trim()
+            if (current != ip) return@execute
             if (ok) {
-                // Remember the working TV address for the
-                // lock-screen controls.
                 prefs().edit().putString("tv_ip", ip).apply()
             }
-            runOnUiThread { showConnected(ok) }
+            runOnUiThread {
+                if (gen == connectedCheckGen.get()) showConnected(ok)
+            }
         }
     }
 
@@ -544,17 +550,29 @@ class MainActivity : AppCompatActivity() {
     private fun loadSavedDevices() {
         foundDevices.clear()
         val saved = prefs().getStringSet("saved_rokus", emptySet()) ?: emptySet()
+        val currentIp = prefs().getString("tv_ip", null)
+        val parsed = mutableListOf<RokuDevice>()
         for (entry in saved) {
-            val sep = entry.indexOf('\u001f')
-            if (sep > 0) {
-                val name = entry.substring(0, sep)
-                val ip = entry.substring(sep + 1)
-                if (ip.isNotEmpty() && foundDevices.none { it.ip == ip }) {
-                    foundDevices.add(RokuDevice(name, ip))
-                }
+            val parts = entry.split('\u001f')
+            if (parts.size >= 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) {
+                parsed.add(RokuDevice(parts[0], parts[1],
+                    parts.getOrElse(2) { "" }))
+            }
+        }
+        // v3.35: clean duplicates of the same TV saved at old
+        // and new IPs (hotspot subnet changes). Prefer the
+        // entry at the currently saved tv_ip.
+        for (device in parsed) {
+            val idx = foundDevices.indexOfFirst { sameTv(it, device) }
+            if (idx < 0) foundDevices.add(device)
+            else if (device.ip == currentIp) foundDevices[idx] = device
+            else if (foundDevices[idx].identity.isEmpty() &&
+                device.identity.isNotEmpty()) {
+                foundDevices[idx] = device.copy(ip = foundDevices[idx].ip)
             }
         }
         foundDevices.sortBy { it.name }
+        if (foundDevices.size != parsed.size) persistDevices()
         refreshFoundDevicesList()
         if (foundDevices.isNotEmpty()) {
             scanStatusText.text =
@@ -562,26 +580,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveDevice(device: RokuDevice) {
-        val existing = foundDevices.indexOfFirst { it.ip == device.ip }
-        if (existing >= 0) foundDevices[existing] = device
-        else foundDevices.add(device)
-        foundDevices.sortBy { it.name }
+    /** Same physical TV? Prefer serial/device-id identity;
+     *  fall back to exact name+model only when identity is
+     *  missing on either side. */
+    private fun sameTv(a: RokuDevice, b: RokuDevice): Boolean {
+        if (a.ip == b.ip) return true
+        if (a.identity.isNotEmpty() && b.identity.isNotEmpty()) {
+            return a.identity == b.identity
+        }
+        return a.name == b.name
+    }
+
+    private fun persistDevices() {
         val saved = foundDevices
-            .map { "${it.name}\u001f${it.ip}" }.toSet()
-        prefs().edit()
-            .putStringSet("saved_rokus", saved)
-            .apply()
+            .map { "${it.name}\u001f${it.ip}\u001f${it.identity}" }.toSet()
+        prefs().edit().putStringSet("saved_rokus", saved).apply()
+    }
+
+    private fun saveDevice(device: RokuDevice) {
+        val oldIdentity = foundDevices
+            .firstOrNull { sameTv(it, device) }?.identity ?: ""
+        val merged = device.copy(
+            identity = device.identity.ifEmpty { oldIdentity })
+        foundDevices.removeAll { sameTv(it, device) }
+        foundDevices.add(merged)
+        foundDevices.sortBy { it.name }
+        persistDevices()
         refreshFoundDevicesList()
     }
 
     private fun addFoundDevice(device: RokuDevice) {
-        val existing = foundDevices.indexOfFirst { it.ip == device.ip }
-        if (existing >= 0) {
-            if (foundDevices[existing].name != device.name) saveDevice(device)
-        } else {
-            saveDevice(device)
-        }
+        saveDevice(device)
     }
 
     /** Rebuilds the tap-to-connect buttons in the Status & TV IP panel. */
@@ -615,7 +644,11 @@ class MainActivity : AppCompatActivity() {
         targetIp = device.ip
         ipField.setText(device.ip)
         prefs().edit().putString("tv_ip", device.ip).apply()
+        // v3.35: update the dot right away; the check below
+        // corrects it if the TV does not actually answer.
+        connectedCheckGen.incrementAndGet()
         lastConnected = null
+        showConnected(true)
         checkConnected()
         saveDevice(device)
         setStatus("Connected to ${device.name} (${device.ip}) — remote buttons are live.")
@@ -625,7 +658,13 @@ class MainActivity : AppCompatActivity() {
 
     /** GET /query/device-info and pull the friendly name + model out
      *  of the XML. Returns null if this address is not a Roku. */
-    private fun fetchRokuName(ip: String, timeoutMs: Int = 2000): String? {
+    private fun fetchRokuName(ip: String, timeoutMs: Int = 2000): String? =
+        fetchRokuDevice(ip, timeoutMs)?.name
+
+    /** Like fetchRokuName, plus a stable identity (serial
+     *  number, else device-id, else name+model) so the same
+     *  TV at a new IP replaces its old saved entry. */
+    private fun fetchRokuDevice(ip: String, timeoutMs: Int = 2000): RokuDevice? {
         return try {
             val conn = URL("http://$ip:8060/query/device-info")
                 .openConnection() as HttpURLConnection
@@ -635,16 +674,20 @@ class MainActivity : AppCompatActivity() {
             if (conn.responseCode != 200) return null
             val body = conn.inputStream.bufferedReader().readText()
             if (!body.contains("device-info")) return null
-            val name = Regex("<friendly-device-name>([^<]+)</friendly-device-name>")
+            fun tag(t: String) = Regex("<$t>([^<]+)</$t>")
                 .find(body)?.groupValues?.get(1)?.trim()
-            val model = Regex("<model-name>([^<]+)</model-name>")
-                .find(body)?.groupValues?.get(1)?.trim()
-            when {
+            val name = tag("friendly-device-name")
+            val model = tag("model-name")
+            val display = when {
                 !name.isNullOrEmpty() && !model.isNullOrEmpty() -> "$name ($model)"
                 !name.isNullOrEmpty() -> name
                 !model.isNullOrEmpty() -> "Roku $model"
                 else -> "Roku TV"
             }
+            val identity = tag("serial-number")?.takeIf { it.isNotEmpty() }
+                ?: tag("device-id")?.takeIf { it.isNotEmpty() }
+                ?: display
+            RokuDevice(display, ip, identity)
         } catch (e: Exception) {
             null
         }
@@ -704,8 +747,8 @@ class MainActivity : AppCompatActivity() {
                             RegexOption.IGNORE_CASE)
                             .find(text)?.groupValues?.get(1)
                         if (loc != null && foundIps.add(loc)) {
-                            val name = fetchRokuName(loc) ?: "Roku ($loc)"
-                            addFoundDevice(RokuDevice(name, loc))
+                            addFoundDevice(fetchRokuDevice(loc)
+                                ?: RokuDevice("Roku ($loc)", loc))
                             runOnUiThread {
                                 scanStatusText.text =
                                     "Found ${foundDevices.size} Roku(s) — tap one to connect."
@@ -759,9 +802,9 @@ class MainActivity : AppCompatActivity() {
             val ip = "$prefix.$last"
             subnetExecutor.execute {
                 try {
-                    val name = fetchRokuName(ip, 300)
-                    if (name != null) {
-                        addFoundDevice(RokuDevice(name, ip))
+                    val device = fetchRokuDevice(ip, 300)
+                    if (device != null) {
+                        addFoundDevice(device)
                         runOnUiThread {
                             scanStatusText.text =
                                 "Found ${foundDevices.size} Roku(s) — tap one to connect."
@@ -845,7 +888,7 @@ class MainActivity : AppCompatActivity() {
             channelsLayout.removeAllViews()
             return
         }
-        channelsStatusText.text = "Loading channels from the TV…"
+        channelsStatusText.text = "Loading apps from the TV…"
         // Its own thread, like the connected check, so a slow
         // TV never sits in front of a keypress.
         connectExecutor.execute {
@@ -887,9 +930,9 @@ class MainActivity : AppCompatActivity() {
                             !n.contains("antenna") &&
                             !n.contains("cable tv")
                     }
-                    (if (streaming.isEmpty()) all else streaming)
-                        .map { it.first to it.second }
-                        .sortedBy { it.second.lowercase(Locale.getDefault()) }
+                    sortChannels(
+                        (if (streaming.isEmpty()) all else streaming)
+                            .map { it.first to it.second })
                 }
             } catch (e: Exception) {
                 null
@@ -897,6 +940,42 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { showChannels(ip, apps) }
         }
     }
+
+    // v3.35: Apps order — Louis's most-tapped first, then a
+    // built-in popularity ranking, then alphabetical.
+    private fun channelLaunchCount(id: String): Int =
+        prefs().getInt("channel_count_$id", 0)
+
+    private fun recordChannelLaunch(id: String) {
+        if (id.startsWith("tvinput")) return
+        prefs().edit()
+            .putInt("channel_count_$id", channelLaunchCount(id) + 1)
+            .apply()
+    }
+
+    private fun popularityRank(name: String): Int {
+        val n = name.lowercase(Locale.getDefault())
+        val popular = listOf(
+            "netflix", "youtube", "disney", "prime video",
+            "paramount", "crave", "apple tv", "tubi",
+            "roku channel", "spotify", "hulu", "max",
+            "peacock", "plex", "twitch", "global",
+            "cbc", "ctv", "citytv", "amc", "discovery",
+            "history", "weather", "news"
+        )
+        val idx = popular.indexOfFirst { n.contains(it) }
+        return if (idx < 0) popular.size else idx
+    }
+
+    private fun sortChannels(
+        apps: List<Pair<String, String>>
+    ): List<Pair<String, String>> =
+        apps.sortedWith(
+            compareByDescending<Pair<String, String>> {
+                channelLaunchCount(it.first)
+            }.thenBy { popularityRank(it.second) }
+                .thenBy { it.second.lowercase(Locale.getDefault()) }
+        )
 
     private fun decodeXml(s: String): String = s
         .replace("&lt;", "<").replace("&gt;", ">")
@@ -909,14 +988,14 @@ class MainActivity : AppCompatActivity() {
         channelsLayout.removeAllViews()
         if (apps == null) {
             channelsStatusText.text =
-                "Could not load channels — check the dot is green, then tap Refresh."
+                "Could not load apps — check the dot is green, then tap Refresh."
             return
         }
         if (apps.isEmpty()) {
-            channelsStatusText.text = "The TV did not list any channels."
+            channelsStatusText.text = "The TV did not list any apps."
             return
         }
-        channelsStatusText.text = "${apps.size} channels — tap one to open it on the TV."
+        channelsStatusText.text = "${apps.size} apps — most used first. Tap one to open it on the TV."
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
         for (row in apps.chunked(3)) {
@@ -1040,56 +1119,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---- Mirror + Input (v3.33, mirror fixed v3.34) ------------------------------------------
-
-    /** Screen mirroring is the phone's own feature (Smart View
-     *  on Samsung). v3.34: never open Google Cast settings —
-     *  on Louis's hotspot setup it demands turning the hotspot
-     *  off. Open Smart View directly if present; otherwise
-     *  pull down Quick Settings and explain the steps. The
-     *  hotspot stays on either way. */
-    private fun openMirror() {
-        val launch = try {
-            packageManager.getLaunchIntentForPackage(
-                "com.samsung.android.smartmirroring")
-        } catch (e: Exception) {
-            null
-        }
-        if (launch != null) {
-            try {
-                toast("Pick your TV in Smart View — your hotspot can stay on.")
-                startActivity(launch)
-                return
-            } catch (e: Exception) {
-                // Fall through to the steps below.
-            }
-        }
-        // Best effort: expand Quick Settings so the Smart View
-        // tile is right there. Reflection, guarded — if the
-        // phone refuses, the dialog steps still work.
-        try {
-            val statusBar = getSystemService("statusbar")
-            if (statusBar != null) {
-                Class.forName("android.app.StatusBarManager")
-                    .getMethod("expandSettingsPanel")
-                    .invoke(statusBar)
-            }
-        } catch (e: Exception) {
-            // Ignore; steps dialog follows.
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Mirror your phone screen")
-            .setMessage(
-                "1. Swipe down from the top of the screen " +
-                    "(twice if needed).\n" +
-                    "2. Tap Smart View (called Screen Mirroring " +
-                    "on some phones).\n" +
-                    "3. Pick your TV in the list.\n" +
-                    "4. Accept on the TV if it asks.\n\n" +
-                    "Your hotspot can stay on — do not turn it off.")
-            .setPositiveButton("Got it", null)
-            .show()
-    }
+    // ---- Input (v3.33; Mirror removed v3.35) ----
 
     /** Switch the TV input: tuner, HDMI 1-4, or AV. */
     private fun showInputDialog() {
@@ -1420,14 +1450,11 @@ class MainActivity : AppCompatActivity() {
             private fun launchApp(id: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        recordChannelLaunch(id)
         post("/launch/$id", ip)
             }
 
-    private fun launchApp(id: Int) {
-        val ip = targetIp ?: ipField.text?.toString()?.trim()
-        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
-        post("/launch/$id", ip)
-    }
+    private fun launchApp(id: Int) = launchApp(id.toString())
 
     private fun post(path: String, ip: String) {
         executor.execute {
@@ -1649,11 +1676,11 @@ class MainActivity : AppCompatActivity() {
 
             THE REMOTE
 
-            Power, Home, Back, the arrow pad with OK in the middle, volume, mute, play/pause, rewind, fast-forward, instant replay and options all work like the physical remote. Hold the volume or arrow buttons down and they keep going, faster the longer you hold. The app buttons open Netflix, Disney+, YouTube and Paramount+ on the TV. Live TV opens the TV tuner.
+            Power, Home, Back, the arrow pad with OK in the middle, volume, mute, play/pause, rewind, fast-forward, instant replay and options all work like the physical remote. Hold the volume or arrow buttons down and they keep going, faster the longer you hold. Live TV opens the TV tuner. Tap "Apps" for every streaming channel on the TV.
 
-            CHANNELS, MIRROR AND INPUT
+            APPS AND INPUT
 
-            Tap "Channels" to see every channel installed on the TV — tap one to open it. Tap "Mirror" and pick the TV in Smart View to show your phone screen on it — your hotspot can stay on. Tap "Input" to switch the TV between Live TV, HDMI 1-4 and AV.
+            Tap "Apps" to see the streaming channels installed on the TV — tap one to open it. The ones you use most move to the front. Tap "Input" (top row) to switch the TV between Live TV, HDMI 1-4 and AV.
 
             VOICE AND KEYBOARD
 
@@ -1663,7 +1690,7 @@ class MainActivity : AppCompatActivity() {
 
             PLAY MOVIE
 
-            Play a movie file from this phone on the TV, with no mirroring and no internet:
+            Play a movie file from this phone on the TV, with no internet:
 
             1. Tap "Play Movie", then "Choose movie or photo file(s)" and pick your movie or photos. Photos show on the TV the same way, in Roku Media Player.
             2. Tap "Share as DLNA server".
