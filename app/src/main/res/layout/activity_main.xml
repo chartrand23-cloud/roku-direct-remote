@@ -151,40 +151,59 @@
             android:layout_marginTop="16dp"
             android:orientation="horizontal">
             <Button android:id="@+id/powerButton" android:layout_width="0dp"
-                android:layout_height="64dp" android:layout_weight="1"
+                android:layout_height="72dp" android:layout_weight="1"
                 android:background="@drawable/btn_sunset_coral"
                 android:drawableTop="@drawable/ic_power"
                 android:drawablePadding="2dp"
                 android:drawableTint="@color/text_primary"
-                android:text="Power" android:textAllCaps="false"
+                android:text="Power" android:gravity="center"
+                android:minHeight="0dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="13sp"
                 android:textStyle="bold" />
             <Button android:id="@+id/homeButton" android:layout_width="0dp"
-                android:layout_height="64dp" android:layout_weight="1"
+                android:layout_height="72dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
                 android:background="@drawable/btn_sunset_pink"
                 android:drawableTop="@drawable/ic_home"
                 android:drawablePadding="2dp"
                 android:drawableTint="@color/text_primary"
-                android:text="Home" android:textAllCaps="false"
+                android:text="Home" android:gravity="center"
+                android:minHeight="0dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="13sp"
                 android:textStyle="bold" />
             <Button android:id="@+id/backButton" android:layout_width="0dp"
-                android:layout_height="64dp" android:layout_weight="1"
+                android:layout_height="72dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
                 android:background="@drawable/btn_sunset_orange"
                 android:drawableTop="@drawable/ic_back"
                 android:drawablePadding="2dp"
                 android:drawableTint="@color/text_primary"
-                android:text="Back" android:textAllCaps="false"
+                android:text="Back" android:gravity="center"
+                android:minHeight="0dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="13sp"
                 android:textStyle="bold" />
-            <!-- v3.34: Input at the top with Power/Home/Back. -->
+            <!-- v3.35: Input at the top, same size/style as the others. -->
             <Button android:id="@+id/inputButton" android:layout_width="0dp"
-                android:layout_height="64dp" android:layout_weight="1"
+                android:layout_height="72dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
                 android:background="@drawable/btn_sunset_magenta"
-                android:text="Input" android:textAllCaps="false"
+                android:text="Input" android:drawableTop="@drawable/ic_input"
+                android:drawablePadding="2dp"
+                android:drawableTint="@color/text_primary"
+                android:gravity="center"
+                android:minHeight="0dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -380,56 +399,6 @@
                 android:tint="@color/text_primary" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:gravity="center"
-            android:text="APPS"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/netflixButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_app_netflix"
-                android:text="Netflix" android:textAllCaps="false"
-                android:textColor="@color/netflix_red" android:textSize="15sp"
-                android:textStyle="bold" />
-            <Button android:id="@+id/disneyButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/btn_app_disney"
-                android:text="Disney+" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/youtubeButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_app_youtube"
-                android:text="YouTube" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-            <Button android:id="@+id/paramountButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/btn_app_paramount"
-                android:text="Paramount+" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -443,26 +412,15 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- v3.33 Mirror (Smart View); Input moved to the top
-             row in v3.34. -->
-        <Button android:id="@+id/mirrorButton"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/btn_sunset_magenta"
-            android:text="Mirror" android:textAllCaps="false"
-            android:textColor="@color/text_primary" android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <!-- v3.33: Channels panel is hidden until tapped, like
-             Play Movie, so the grid does not crowd the remote. -->
+        <!-- v3.35: single Apps button (replaces the 4 app buttons
+             and Channels toggle); panel hidden until tapped. -->
         <Button
             android:id="@+id/channelsToggleButton"
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="10dp"
             android:background="@drawable/btn_sunset_orange"
-            android:text="▶  Channels"
+            android:text="▶  Apps"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="17sp"
@@ -487,7 +445,7 @@
                 android:id="@+id/channelsStatusText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Tap Channels to load the channels on your TV."
+                android:text="Tap Apps to load the apps on your TV."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
@@ -503,7 +461,7 @@
                 android:layout_height="48dp"
                 android:layout_marginTop="12dp"
                 android:background="@drawable/btn_sunset_ghost"
-                android:text="Refresh channels"
+                android:text="Refresh apps"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="14sp" />
@@ -641,7 +599,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.34"
+            android:text="Direct Remote for Roku TV  •  v3.35"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
