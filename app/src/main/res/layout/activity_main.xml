@@ -179,6 +179,14 @@
                 android:text="Back" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="13sp"
                 android:textStyle="bold" />
+            <!-- v3.34: Input at the top with Power/Home/Back. -->
+            <Button android:id="@+id/inputButton" android:layout_width="0dp"
+                android:layout_height="64dp" android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/btn_sunset_magenta"
+                android:text="Input" android:textAllCaps="false"
+                android:textColor="@color/text_primary" android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- D-pad: proper cross — Up and Down are the same width as
@@ -435,26 +443,16 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- v3.33: Mirror (Smart View) and Input picker. -->
-        <LinearLayout
+        <!-- v3.33 Mirror (Smart View); Input moved to the top
+             row in v3.34. -->
+        <Button android:id="@+id/mirrorButton"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="52dp"
             android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-            <Button android:id="@+id/mirrorButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_magenta"
-                android:text="Mirror" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-            <Button android:id="@+id/inputButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/btn_sunset_coral"
-                android:text="Input" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-        </LinearLayout>
+            android:background="@drawable/btn_sunset_magenta"
+            android:text="Mirror" android:textAllCaps="false"
+            android:textColor="@color/text_primary" android:textSize="15sp"
+            android:textStyle="bold" />
 
         <!-- v3.33: Channels panel is hidden until tapped, like
              Play Movie, so the grid does not crowd the remote. -->
@@ -643,7 +641,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.33"
+            android:text="Direct Remote for Roku TV  •  v3.34"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
