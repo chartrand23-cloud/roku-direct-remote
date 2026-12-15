@@ -71,6 +71,25 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- v3.33: Quick Settings tile — a Direct Remote button
+             in the pull-down shade that opens the app. -->
+        <service
+            android:name=".RemoteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_play_pause"
+            android:label="Direct Remote"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
         <!-- v3.30: home-screen widget — the sunset remote on
              the home screen (and lock screen where the phone
              allows widgets there). -->
