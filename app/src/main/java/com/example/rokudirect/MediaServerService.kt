@@ -259,7 +259,7 @@ class MediaServerService : Service() {
 
     private fun sharingStatusText(): String =
         "DLNA server is on. On the TV, open Roku Media Player, " +
-            "pick 'Roku Direct Remote Media Server', and play the movie there. " +
+            "pick 'Roku Direct Remote Media Server', and play the movie or photo there. " +
             "You can lock the phone — sharing keeps going."
 
     private fun startSharing() {
@@ -269,7 +269,7 @@ class MediaServerService : Service() {
         // Foreground within onStartCommand: startForegroundService
         // must be followed promptly or the system kills the app.
         // The 3-arg startForeground needs API 29+; minSdk is 26.
-        val notification = buildNotification("Sharing movies…")
+        val notification = buildNotification("Sharing media…")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIF_ID, notification,
@@ -311,7 +311,7 @@ class MediaServerService : Service() {
             notificationManager?.notify(
                 NOTIF_ID,
                 buildNotification(
-                    "Sharing ${movies.size} movie(s) — tap Stop to end"))
+                    "Sharing ${movies.size} file(s) — tap Stop to end"))
         } catch (e: Exception) {
         }
         broadcastStatus(sharingStatusText())
@@ -400,7 +400,7 @@ class MediaServerService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_play_pause)
-            .setContentTitle("Sharing movies")
+            .setContentTitle("Sharing media")
             .setContentText(status)
             .setContentIntent(openIntent)
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
@@ -438,7 +438,8 @@ class MediaServerService : Service() {
         // /media/0 URL with no extension left it guessing, and it
         // played the file as a generic stream with no progress bar.
         val ext = movie.name.substringAfterLast('.', "").lowercase()
-            .takeIf { it.isNotEmpty() } ?: "mp4"
+            .takeIf { it.isNotEmpty() && it.length <= 5 }
+            ?: if (isPhoto(movie)) "jpg" else "mp4"
         return "http://$ip:$httpPort/media/$index.$ext"
     }
 
@@ -446,7 +447,14 @@ class MediaServerService : Service() {
     // stream supports time-based and byte-based seeking; the PN
     // tells it the exact MP4 profile. Without these Roku ignored
     // the duration we sent in v1.5 and showed no progress bar.
+    // v3.33: photos are shared alongside movies.
+    private fun isPhoto(movie: PickedMovie): Boolean =
+        movie.mime.startsWith("image/")
+
     private fun dlnaProtocolInfo(movie: PickedMovie): String {
+        // Photos: plain image protocol info. Roku Media Player
+        // lists them as photos from the DIDL class below.
+        if (isPhoto(movie)) return "http-get:*:${movie.mime}:*"
         val flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;" +
             "DLNA.ORG_FLAGS=01700000000000000000000000000000"
         val pn = when (movie.mime) {
@@ -631,8 +639,13 @@ class MediaServerService : Service() {
             }
             head.append("Content-Type: ${movie.mime}\r\n")
             head.append("Accept-Ranges: bytes\r\n")
-            head.append("ContentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0\r\n")
-            head.append("transferMode.dlna.org: Streaming\r\n")
+            if (isPhoto(movie)) {
+                // v3.33: images are interactive, not streamed.
+                head.append("transferMode.dlna.org: Interactive\r\n")
+            } else {
+                head.append("ContentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0\r\n")
+                head.append("transferMode.dlna.org: Streaming\r\n")
+            }
             if (length >= 0) head.append("Content-Length: $length\r\n")
             head.append("Connection: close\r\n\r\n")
             out.write(head.toString().toByteArray(Charsets.UTF_8))
@@ -934,7 +947,7 @@ class MediaServerService : Service() {
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
   <s:Body>
     <u:GetProtocolInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1">
-      <Source>http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_SD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000</Source>
+      <Source>http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_SD_AAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000,http-get:*:image/jpeg:*,http-get:*:image/png:*</Source>
       <Sink></Sink>
     </u:GetProtocolInfoResponse>
   </s:Body>
@@ -991,7 +1004,12 @@ class MediaServerService : Service() {
         if (movie.size > 0) {
             attrs.append(" size=\"${movie.size}\"")
         }
-        return """<item id="movie-$idx" parentID="video" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="${dlnaProtocolInfo(movie)}"$attrs>${xmlEscape(url)}</res></item>"""
+        // v3.33: photos get the photo class and live under the
+        // Photos container; movies are unchanged.
+        val parent = if (isPhoto(movie)) "photo" else "video"
+        val upnpClass = if (isPhoto(movie)) "object.item.imageItem.photo"
+            else "object.item.videoItem.movie"
+        return """<item id="movie-$idx" parentID="$parent" restricted="1"><dc:title>${xmlEscape(movie.name)}</dc:title><upnp:class>$upnpClass</upnp:class><res protocolInfo="${dlnaProtocolInfo(movie)}"$attrs>${xmlEscape(url)}</res></item>"""
     }
 
     private fun browseResponse(soapBody: String): String {
@@ -1016,6 +1034,10 @@ class MediaServerService : Service() {
                     didl.append(didlContainer("video", "0", "Videos"))
                     count = 1
                 }
+                objectId == "photo" -> {
+                    didl.append(didlContainer("photo", "0", "Photos"))
+                    count = 1
+                }
                 objectId.startsWith("movie-") -> {
                     val idx = objectId.removePrefix("movie-").toIntOrNull()
                     if (idx != null && idx in movies.indices) {
@@ -1025,12 +1047,23 @@ class MediaServerService : Service() {
                 }
             }
         } else if (objectId == "0") {
-            didl.append(didlContainer("video", "0", "Videos"))
-            count = 1
-        } else if (objectId == "video") {
-            for (i in movies.indices) {
-                didl.append(didlItem(i))
+            // v3.33: a Videos container and/or a Photos
+            // container, whichever kinds were picked.
+            if (movies.any { !isPhoto(it) }) {
+                didl.append(didlContainer("video", "0", "Videos"))
                 count++
+            }
+            if (movies.any { isPhoto(it) }) {
+                didl.append(didlContainer("photo", "0", "Photos"))
+                count++
+            }
+        } else if (objectId == "video" || objectId == "photo") {
+            val wantPhoto = objectId == "photo"
+            for (i in movies.indices) {
+                if (isPhoto(movies[i]) == wantPhoto) {
+                    didl.append(didlItem(i))
+                    count++
+                }
             }
         } else if (objectId.startsWith("movie-")) {
             val idx = objectId.removePrefix("movie-").toIntOrNull()

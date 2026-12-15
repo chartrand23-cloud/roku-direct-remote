@@ -1,6 +1,7 @@
 package com.example.rokudirect
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.content.IntentFilter
 import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -15,11 +17,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.View
 import android.widget.Button
@@ -52,6 +56,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ipField: EditText
     private lateinit var movieText: TextView
     private lateinit var serverText: TextView
+    private lateinit var channelsLayout: LinearLayout
+    private lateinit var channelsStatusText: TextView
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -150,7 +156,12 @@ class MainActivity : AppCompatActivity() {
                 val name = fileNameOf(uri)
                 val mime = mimeOf(uri, name)
                 val size = fileSizeOf(uri)
-                val info = videoInfoOf(uri)
+                // v3.33: photos ride along with movies; they get
+                // their pixel size instead of a duration.
+                val info = if (mime.startsWith("image/")) {
+                    val wh = imageInfoOf(uri)
+                    Triple(0L, wh.first, wh.second)
+                } else videoInfoOf(uri)
                 if (pickedMovies.none { it.uri == uri }) {
                     pickedMovies.add(PickedMovie(uri, name, mime, size,
                                                      info.first, info.second, info.third))
@@ -158,7 +169,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             updateMovieText()
-            toast("Added $added movie(s).")
+            toast("Added $added file(s).")
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -172,6 +183,8 @@ class MainActivity : AppCompatActivity() {
         serverText = findViewById(R.id.serverText)
         foundDevicesLayout = findViewById(R.id.foundDevicesLayout)
         scanStatusText = findViewById(R.id.scanStatusText)
+        channelsLayout = findViewById(R.id.channelsLayout)
+        channelsStatusText = findViewById(R.id.channelsStatusText)
 
         // v3.30: the Wi-Fi Direct test is removed for good. It was
         // tested thoroughly (v3.22-v3.27): the direct link comes up
@@ -183,16 +196,17 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.powerButton).setOnClickListener { togglePower() }
         bindKey(R.id.homeButton, "Home")
         bindKey(R.id.backButton, "Back")
-        bindKey(R.id.upButton, "Up")
-        bindKey(R.id.downButton, "Down")
-        bindKey(R.id.leftButton, "Left")
-        bindKey(R.id.rightButton, "Right")
+        // v3.33: arrows and volume repeat while held.
+        bindRepeatKey(R.id.upButton, "Up")
+        bindRepeatKey(R.id.downButton, "Down")
+        bindRepeatKey(R.id.leftButton, "Left")
+        bindRepeatKey(R.id.rightButton, "Right")
         bindKey(R.id.selectButton, "Select")
         bindKey(R.id.playButton, "Play")
         bindKey(R.id.rewindButton, "Rev")
         bindKey(R.id.forwardButton, "Fwd")
-        bindKey(R.id.volUpButton, "VolumeUp")
-        bindKey(R.id.volDownButton, "VolumeDown")
+        bindRepeatKey(R.id.volUpButton, "VolumeUp")
+        bindRepeatKey(R.id.volDownButton, "VolumeDown")
         bindKey(R.id.muteButton, "VolumeMute")
         // v3.1: the two physical-remote buttons that were missing.
         bindKey(R.id.optionsButton, "Info")
@@ -203,10 +217,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.youtubeButton).setOnClickListener { launchApp(837) }
         findViewById<Button>(R.id.paramountButton).setOnClickListener { launchApp(31440) }
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
+        // v3.33: Mirror (Smart View), Input picker, Channels panel.
+        findViewById<Button>(R.id.mirrorButton).setOnClickListener { openMirror() }
+        findViewById<Button>(R.id.inputButton).setOnClickListener { showInputDialog() }
+        findViewById<Button>(R.id.refreshChannelsButton).setOnClickListener { loadChannels() }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
         findViewById<Button>(R.id.pickMovieButton).setOnClickListener {
-            pickMoviesLauncher.launch(arrayOf("video/*"))
+            pickMoviesLauncher.launch(arrayOf("video/*", "image/*"))
         }
         findViewById<Button>(R.id.dlnaButton).setOnClickListener { startDlna() }
         findViewById<Button>(R.id.stopServerButton).setOnClickListener { stopServers() }
@@ -268,6 +286,17 @@ class MainActivity : AppCompatActivity() {
             (it as Button).text = if (show) "▼  Play Movie"
             else "▶  Play Movie"
         }
+        // v3.33: Channels panel, hidden like Play Movie so the
+        // grid does not take over the remote. Loading happens
+        // each time it is opened, so new channels show up.
+        val channelsPanel = findViewById<LinearLayout>(R.id.channelsPanel)
+        findViewById<Button>(R.id.channelsToggleButton).setOnClickListener {
+            val show = channelsPanel.visibility != View.VISIBLE
+            channelsPanel.visibility = if (show) View.VISIBLE else View.GONE
+            (it as Button).text = if (show) "▼  Channels"
+            else "▶  Channels"
+            if (show) loadChannels()
+        }
         // v3.30: rotation fix. Rotating the phone rebuilds this
         // activity, which used to empty the chosen-movie list
         // ("No movie chosen yet") even though sharing kept going
@@ -285,6 +314,12 @@ class MainActivity : AppCompatActivity() {
                 playMoviePanel.visibility = View.VISIBLE
                 findViewById<Button>(R.id.playMovieToggleButton).text =
                     "▼  Play Movie"
+            }
+            if (savedInstanceState.getBoolean("channels_panel_open", false)) {
+                channelsPanel.visibility = View.VISIBLE
+                findViewById<Button>(R.id.channelsToggleButton).text =
+                    "▼  Channels"
+                loadChannels()
             }
         }
         if (pickedMovies.isEmpty() && MediaServerService.isRunning) {
@@ -341,6 +376,8 @@ class MainActivity : AppCompatActivity() {
             findViewById<LinearLayout>(R.id.statusPanel).visibility == View.VISIBLE)
         outState.putBoolean("movie_panel_open",
             findViewById<LinearLayout>(R.id.playMoviePanel).visibility == View.VISIBLE)
+        outState.putBoolean("channels_panel_open",
+            findViewById<LinearLayout>(R.id.channelsPanel).visibility == View.VISIBLE)
     }
 
     private fun restoreMovies(state: Bundle) {
@@ -748,6 +785,194 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(buttonId).setOnClickListener { sendKey(key) }
     }
 
+    // v3.33: hold-to-repeat for volume and the D-pad arrows.
+    // A tap sends one keypress, exactly as before. Holding the
+    // button down repeats after a short delay, speeding up the
+    // longer it is held (volume used to move one step per tap,
+    // which made big changes tedious). The touch listener
+    // consumes the touch so the click listener does not also
+    // fire; the click listener stays for accessibility, which
+    // activates the button without a touch.
+    @SuppressLint("ClickableViewAccessibility")
+    private fun bindRepeatKey(buttonId: Int, key: String) {
+        val view = findViewById<View>(buttonId)
+        view.setOnClickListener { sendKey(key) }
+        var intervalMs = 150L
+        val repeater = object : Runnable {
+            override fun run() {
+                sendKey(key)
+                intervalMs = maxOf(60L, (intervalMs * 0.85).toLong())
+                uiHandler.postDelayed(this, intervalMs)
+            }
+        }
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    sendKey(key)
+                    intervalMs = 150L
+                    uiHandler.removeCallbacks(repeater)
+                    uiHandler.postDelayed(repeater, 400L)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    uiHandler.removeCallbacks(repeater)
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    // ---- Channels panel (v3.33) -----------------------------------------
+    // Every channel installed on the TV, one tap to launch.
+    // The TV lists them at GET /query/apps; launching is the
+    // same POST /launch/<id> the app buttons use.
+
+    private fun loadChannels() {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) {
+            channelsStatusText.text =
+                "No TV IP yet — connect to your TV first (Show status & TV IP)."
+            channelsLayout.removeAllViews()
+            return
+        }
+        channelsStatusText.text = "Loading channels from the TV…"
+        // Its own thread, like the connected check, so a slow
+        // TV never sits in front of a keypress.
+        connectExecutor.execute {
+            val apps = try {
+                val conn = URL("http://$ip:8060/query/apps")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                if (conn.responseCode != 200) null
+                else {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    Regex("<app\\s+id=\"([^\"]+)\"([^>]*)>([^<]+)</app>")
+                        .findAll(body)
+                        .map { m ->
+                            m.groupValues[1] to decodeXml(m.groupValues[3].trim())
+                        }
+                        .filter { it.second.isNotEmpty() }
+                        .sortedBy { it.second.lowercase(Locale.getDefault()) }
+                        .toList()
+                }
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread { showChannels(apps) }
+        }
+    }
+
+    private fun decodeXml(s: String): String = s
+        .replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&apos;", "'")
+        .replace("&amp;", "&")
+
+    private fun showChannels(apps: List<Pair<String, String>>?) {
+        channelsLayout.removeAllViews()
+        if (apps == null) {
+            channelsStatusText.text =
+                "Could not load channels — check the dot is green, then tap Refresh."
+            return
+        }
+        if (apps.isEmpty()) {
+            channelsStatusText.text = "The TV did not list any channels."
+            return
+        }
+        channelsStatusText.text = "${apps.size} channels — tap one to open it on the TV."
+        val density = resources.displayMetrics.density
+        val backgrounds = listOf(
+            R.drawable.btn_sunset_purple, R.drawable.btn_sunset_pink,
+            R.drawable.btn_sunset_orange, R.drawable.btn_sunset_magenta,
+            R.drawable.btn_sunset_coral
+        )
+        var index = 0
+        for (row in apps.chunked(2)) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * density).toInt() }
+            }
+            for ((id, name) in row) {
+                val b = Button(this).apply {
+                    text = name
+                    isAllCaps = false
+                    setTextColor(ContextCompat.getColor(
+                        this@MainActivity, R.color.text_primary))
+                    textSize = 14f
+                    setBackgroundResource(backgrounds[index % backgrounds.size])
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, (56 * density).toInt(), 1f
+                    ).apply {
+                        if (rowLayout.childCount > 0) {
+                            marginStart = (8 * density).toInt()
+                        }
+                    }
+                    setOnClickListener { launchApp(id) }
+                }
+                index++
+                rowLayout.addView(b)
+            }
+            // Keep a lone last button half width, like the rest.
+            if (row.size == 1) {
+                rowLayout.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, (56 * density).toInt(), 1f
+                    ).apply { marginStart = (8 * density).toInt() }
+                })
+            }
+            channelsLayout.addView(rowLayout)
+        }
+    }
+
+    // ---- Mirror + Input (v3.33) ------------------------------------------
+
+    /** Screen mirroring is the phone's own feature (Smart View
+     *  on Samsung); other remote apps just open it, and so do
+     *  we. Try the cast settings screen first, then display
+     *  settings, then plain settings — one of them exists on
+     *  every phone. */
+    private fun openMirror() {
+        toast("Pick your TV in the Smart View / cast list.")
+        val intents = listOf(
+            Intent("android.settings.CAST_SETTINGS"),
+            Intent(Settings.ACTION_DISPLAY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: Exception) {
+                // Not on this phone; try the next one.
+            }
+        }
+        setStatus("Could not open Smart View — swipe down twice and tap Smart View.")
+    }
+
+    /** Switch the TV input: tuner, HDMI 1-4, or AV. */
+    private fun showInputDialog() {
+        val labels = arrayOf(
+            "Live TV (antenna/cable)", "HDMI 1", "HDMI 2",
+            "HDMI 3", "HDMI 4", "AV"
+        )
+        val keys = arrayOf(
+            "InputTuner", "InputHDMI1", "InputHDMI2",
+            "InputHDMI3", "InputHDMI4", "InputAV1"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("TV input")
+            .setItems(labels) { _, which -> sendKey(keys[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun sendKey(key: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
@@ -1147,6 +1372,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    // v3.33: pixel size of a picked photo, for the DLNA listing.
+    private fun imageInfoOf(uri: Uri): Pair<Int, Int> {
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, opts)
+            }
+            val w = if (opts.outWidth > 0) opts.outWidth else 0
+            val h = if (opts.outHeight > 0) opts.outHeight else 0
+            w to h
+        } catch (e: Exception) {
+            0 to 0
+        }
+    }
+
     private fun fileNameOf(uri: Uri): String {
         var name = uri.lastPathSegment ?: "movie"
         try {
@@ -1196,6 +1436,14 @@ class MainActivity : AppCompatActivity() {
             "webm" -> "video/webm"
             "ts", "m2ts" -> "video/mp2t"
             "wmv" -> "video/x-ms-wmv"
+            // v3.33: photos
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
             else -> null
         }
         if (byExt != null) return byExt
@@ -1209,7 +1457,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMovieText() {
         movieText.text = if (pickedMovies.isEmpty()) {
-            "No movie chosen yet."
+            "No movie or photo chosen yet."
         } else {
             pickedMovies.mapIndexed { i, m ->
                 val dur = if (m.durationMs > 0) " (${m.durationMs / 60000} min)" else ""
@@ -1240,7 +1488,7 @@ class MainActivity : AppCompatActivity() {
     // Status comes back through msStatusReceiver.
     private fun startDlna() {
         if (pickedMovies.isEmpty()) {
-            toast("Choose a movie file first.")
+            toast("Choose a movie or photo file first.")
             return
         }
         val tvIp = targetIp ?: ipField.text?.toString()?.trim()
@@ -1266,7 +1514,11 @@ class MainActivity : AppCompatActivity() {
 
             THE REMOTE
 
-            Power, Home, Back, the arrow pad with OK in the middle, volume, mute, play/pause, rewind, fast-forward, instant replay and options all work like the physical remote. The app buttons open Netflix, Disney+, YouTube and Paramount+ on the TV. Live TV opens the TV tuner.
+            Power, Home, Back, the arrow pad with OK in the middle, volume, mute, play/pause, rewind, fast-forward, instant replay and options all work like the physical remote. Hold the volume or arrow buttons down and they keep going, faster the longer you hold. The app buttons open Netflix, Disney+, YouTube and Paramount+ on the TV. Live TV opens the TV tuner.
+
+            CHANNELS, MIRROR AND INPUT
+
+            Tap "Channels" to see every channel installed on the TV — tap one to open it. Tap "Mirror" to open your phone's Smart View and pick the TV to show your phone screen on it. Tap "Input" to switch the TV between Live TV, HDMI 1-4 and AV.
 
             VOICE AND KEYBOARD
 
@@ -1278,7 +1530,7 @@ class MainActivity : AppCompatActivity() {
 
             Play a movie file from this phone on the TV, with no mirroring and no internet:
 
-            1. Tap "Play Movie", then "Choose movie file(s)" and pick your movie.
+            1. Tap "Play Movie", then "Choose movie or photo file(s)" and pick your movie or photos. Photos show on the TV the same way, in Roku Media Player.
             2. Tap "Share as DLNA server".
             3. On the TV, open Roku Media Player, pick "Roku Direct Remote Media Server", and play the movie.
 
@@ -1291,6 +1543,8 @@ class MainActivity : AppCompatActivity() {
             LOCK SCREEN CONTROLS
 
             While the app is open, a notification puts Mute, Volume, and Play/Pause buttons on your lock screen. Tap Stop on that notification to remove them; reopening the app brings them back.
+
+            You can also add a "Direct Remote" button to your phone's Quick Settings (the pull-down shade): swipe down twice, tap the pencil/edit button, and add the Direct Remote tile. Tapping it opens this app.
 
             IF SOMETHING DOES NOT WORK
 
