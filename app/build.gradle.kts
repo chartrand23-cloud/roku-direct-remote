@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.rokudirect"
         minSdk = 26
         targetSdk = 34
-                versionCode = 46
-                versionName = "3.34"
+                versionCode = 47
+                versionName = "3.35"
     }
     signingConfigs {
         create("release") {
