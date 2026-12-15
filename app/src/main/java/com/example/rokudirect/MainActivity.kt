@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.view.inputmethod.InputMethodManager
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -17,18 +18,19 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -58,6 +60,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var serverText: TextView
     private lateinit var channelsLayout: LinearLayout
     private lateinit var channelsStatusText: TextView
+
+    // v3.34: channel tile icons from /query/icon/<id>, cached
+    // in memory so reopening the panel does not refetch them.
+    private val channelIconCache = mutableMapOf<String, Bitmap>()
+    private val channelIconExecutor = Executors.newFixedThreadPool(4)
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -851,19 +858,43 @@ class MainActivity : AppCompatActivity() {
                 if (conn.responseCode != 200) null
                 else {
                     val body = conn.inputStream.bufferedReader().readText()
-                    Regex("<app\\s+id=\"([^\"]+)\"([^>]*)>([^<]+)</app>")
+                    val all = Regex("<app\\s+id=\"([^\"]+)\"([^>]*)>([^<]+)</app>")
                         .findAll(body)
                         .map { m ->
-                            m.groupValues[1] to decodeXml(m.groupValues[3].trim())
+                            val type = Regex("type=\"([^\"]*)\"")
+                                .find(m.groupValues[2])?.groupValues?.get(1)
+                                ?: ""
+                            Triple(
+                                m.groupValues[1],
+                                decodeXml(m.groupValues[3].trim()),
+                                type
+                            )
                         }
                         .filter { it.second.isNotEmpty() }
-                        .sortedBy { it.second.lowercase(Locale.getDefault()) }
                         .toList()
+                    // v3.34: streaming channels only. Inputs and
+                    // system items crowd the panel; real channels
+                    // carry type="appl". Also drop tvinput.* ids
+                    // and HDMI/AV/tuner entries by name. If the
+                    // filter would empty the list (unexpected TV
+                    // format), fall back to everything.
+                    val streaming = all.filter { (id, name, type) ->
+                        val n = name.lowercase(Locale.getDefault())
+                        (type.isEmpty() || type == "appl") &&
+                            !id.startsWith("tvinput") &&
+                            !n.startsWith("hdmi") &&
+                            n != "av" && !n.startsWith("av ") &&
+                            !n.contains("antenna") &&
+                            !n.contains("cable tv")
+                    }
+                    (if (streaming.isEmpty()) all else streaming)
+                        .map { it.first to it.second }
+                        .sortedBy { it.second.lowercase(Locale.getDefault()) }
                 }
             } catch (e: Exception) {
                 null
             }
-            runOnUiThread { showChannels(apps) }
+            runOnUiThread { showChannels(ip, apps) }
         }
     }
 
@@ -872,7 +903,9 @@ class MainActivity : AppCompatActivity() {
         .replace("&quot;", "\"").replace("&apos;", "'")
         .replace("&amp;", "&")
 
-    private fun showChannels(apps: List<Pair<String, String>>?) {
+    /** v3.34: tiles like the TV home screen — channel icon
+     *  from /query/icon/<id> with the name under it, 3 across. */
+    private fun showChannels(ip: String, apps: List<Pair<String, String>>?) {
         channelsLayout.removeAllViews()
         if (apps == null) {
             channelsStatusText.text =
@@ -885,75 +918,177 @@ class MainActivity : AppCompatActivity() {
         }
         channelsStatusText.text = "${apps.size} channels — tap one to open it on the TV."
         val density = resources.displayMetrics.density
-        val backgrounds = listOf(
-            R.drawable.btn_sunset_purple, R.drawable.btn_sunset_pink,
-            R.drawable.btn_sunset_orange, R.drawable.btn_sunset_magenta,
-            R.drawable.btn_sunset_coral
-        )
-        var index = 0
-        for (row in apps.chunked(2)) {
+        fun dp(v: Int) = (v * density).toInt()
+        for (row in apps.chunked(3)) {
             val rowLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = (8 * density).toInt() }
+                ).apply { topMargin = dp(8) }
             }
             for ((id, name) in row) {
-                val b = Button(this).apply {
-                    text = name
-                    isAllCaps = false
-                    setTextColor(ContextCompat.getColor(
-                        this@MainActivity, R.color.text_primary))
-                    textSize = 14f
-                    setBackgroundResource(backgrounds[index % backgrounds.size])
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setBackgroundResource(R.drawable.card_sunset)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    isClickable = true
+                    isFocusable = true
                     layoutParams = LinearLayout.LayoutParams(
-                        0, (56 * density).toInt(), 1f
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                     ).apply {
-                        if (rowLayout.childCount > 0) {
-                            marginStart = (8 * density).toInt()
-                        }
+                        if (rowLayout.childCount > 0) marginStart = dp(8)
                     }
                     setOnClickListener { launchApp(id) }
                 }
-                index++
-                rowLayout.addView(b)
+                val icon = ImageView(this).apply {
+                    tag = id
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
+                    )
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = name
+                    setImageResource(R.drawable.ic_star)
+                    setColorFilter(
+                        ContextCompat.getColor(
+                            this@MainActivity, R.color.text_primary))
+                }
+                val label = TextView(this).apply {
+                    text = name
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(ContextCompat.getColor(
+                        this@MainActivity, R.color.text_primary))
+                    textSize = 12f
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                tile.addView(icon)
+                tile.addView(label)
+                rowLayout.addView(tile)
+                loadChannelIcon(ip, id, icon)
             }
-            // Keep a lone last button half width, like the rest.
-            if (row.size == 1) {
+            // Keep a short last row the same tile width.
+            repeat(3 - row.size) {
                 rowLayout.addView(View(this).apply {
                     layoutParams = LinearLayout.LayoutParams(
-                        0, (56 * density).toInt(), 1f
-                    ).apply { marginStart = (8 * density).toInt() }
+                        0, dp(54), 1f
+                    ).apply { marginStart = dp(8) }
                 })
             }
             channelsLayout.addView(rowLayout)
         }
     }
 
-    // ---- Mirror + Input (v3.33) ------------------------------------------
-
-    /** Screen mirroring is the phone's own feature (Smart View
-     *  on Samsung); other remote apps just open it, and so do
-     *  we. Try the cast settings screen first, then display
-     *  settings, then plain settings — one of them exists on
-     *  every phone. */
-    private fun openMirror() {
-        toast("Pick your TV in the Smart View / cast list.")
-        val intents = listOf(
-            Intent("android.settings.CAST_SETTINGS"),
-            Intent(Settings.ACTION_DISPLAY_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
-        )
-        for (intent in intents) {
-            try {
-                startActivity(intent)
-                return
+    private fun loadChannelIcon(ip: String, id: String, icon: ImageView) {
+        val key = "$ip/$id"
+        synchronized(channelIconCache) { channelIconCache[key] }?.let { bmp ->
+            icon.clearColorFilter()
+            icon.setImageBitmap(bmp)
+            return
+        }
+        channelIconExecutor.execute {
+            val bmp = try {
+                val conn = URL(
+                    "http://$ip:8060/query/icon/" +
+                        URLEncoder.encode(id, "UTF-8"))
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.requestMethod = "GET"
+                if (conn.responseCode != 200) null
+                else {
+                    val bytes = conn.inputStream.readBytes()
+                    if (bytes.size > 2_000_000) null
+                    else {
+                        // Cap decode size so many tiles stay light.
+                        val bounds = BitmapFactory.Options().apply {
+                            inJustDecodeBounds = true
+                        }
+                        BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        while (bounds.outWidth / (sample * 2) >= 240 ||
+                            bounds.outHeight / (sample * 2) >= 240) {
+                            sample *= 2
+                        }
+                        BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.size,
+                            BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                            })
+                    }
+                }
             } catch (e: Exception) {
-                // Not on this phone; try the next one.
+                null
+            }
+            if (bmp != null) {
+                synchronized(channelIconCache) {
+                    channelIconCache[key] = bmp
+                }
+                runOnUiThread {
+                    if (icon.tag == id) {
+                        icon.clearColorFilter()
+                        icon.setImageBitmap(bmp)
+                    }
+                }
             }
         }
-        setStatus("Could not open Smart View — swipe down twice and tap Smart View.")
+    }
+
+    // ---- Mirror + Input (v3.33, mirror fixed v3.34) ------------------------------------------
+
+    /** Screen mirroring is the phone's own feature (Smart View
+     *  on Samsung). v3.34: never open Google Cast settings —
+     *  on Louis's hotspot setup it demands turning the hotspot
+     *  off. Open Smart View directly if present; otherwise
+     *  pull down Quick Settings and explain the steps. The
+     *  hotspot stays on either way. */
+    private fun openMirror() {
+        val launch = try {
+            packageManager.getLaunchIntentForPackage(
+                "com.samsung.android.smartmirroring")
+        } catch (e: Exception) {
+            null
+        }
+        if (launch != null) {
+            try {
+                toast("Pick your TV in Smart View — your hotspot can stay on.")
+                startActivity(launch)
+                return
+            } catch (e: Exception) {
+                // Fall through to the steps below.
+            }
+        }
+        // Best effort: expand Quick Settings so the Smart View
+        // tile is right there. Reflection, guarded — if the
+        // phone refuses, the dialog steps still work.
+        try {
+            val statusBar = getSystemService("statusbar")
+            if (statusBar != null) {
+                Class.forName("android.app.StatusBarManager")
+                    .getMethod("expandSettingsPanel")
+                    .invoke(statusBar)
+            }
+        } catch (e: Exception) {
+            // Ignore; steps dialog follows.
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Mirror your phone screen")
+            .setMessage(
+                "1. Swipe down from the top of the screen " +
+                    "(twice if needed).\n" +
+                    "2. Tap Smart View (called Screen Mirroring " +
+                    "on some phones).\n" +
+                    "3. Pick your TV in the list.\n" +
+                    "4. Accept on the TV if it asks.\n\n" +
+                    "Your hotspot can stay on — do not turn it off.")
+            .setPositiveButton("Got it", null)
+            .show()
     }
 
     /** Switch the TV input: tuner, HDMI 1-4, or AV. */
@@ -1518,7 +1653,7 @@ class MainActivity : AppCompatActivity() {
 
             CHANNELS, MIRROR AND INPUT
 
-            Tap "Channels" to see every channel installed on the TV — tap one to open it. Tap "Mirror" to open your phone's Smart View and pick the TV to show your phone screen on it. Tap "Input" to switch the TV between Live TV, HDMI 1-4 and AV.
+            Tap "Channels" to see every channel installed on the TV — tap one to open it. Tap "Mirror" and pick the TV in Smart View to show your phone screen on it — your hotspot can stay on. Tap "Input" to switch the TV between Live TV, HDMI 1-4 and AV.
 
             VOICE AND KEYBOARD
 
