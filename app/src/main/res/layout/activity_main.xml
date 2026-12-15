@@ -435,6 +435,83 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- v3.33: Mirror (Smart View) and Input picker. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+            <Button android:id="@+id/mirrorButton" android:layout_width="0dp"
+                android:layout_height="52dp" android:layout_weight="1"
+                android:background="@drawable/btn_sunset_magenta"
+                android:text="Mirror" android:textAllCaps="false"
+                android:textColor="@color/text_primary" android:textSize="15sp"
+                android:textStyle="bold" />
+            <Button android:id="@+id/inputButton" android:layout_width="0dp"
+                android:layout_height="52dp" android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/btn_sunset_coral"
+                android:text="Input" android:textAllCaps="false"
+                android:textColor="@color/text_primary" android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- v3.33: Channels panel is hidden until tapped, like
+             Play Movie, so the grid does not crowd the remote. -->
+        <Button
+            android:id="@+id/channelsToggleButton"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/btn_sunset_orange"
+            android:text="▶  Channels"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/channelsPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_sunset"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/channelsStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Tap Channels to load the channels on your TV."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/channelsLayout"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <Button
+                android:id="@+id/refreshChannelsButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/btn_sunset_ghost"
+                android:text="Refresh channels"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
+        </LinearLayout>
+
         <!-- The typing field stays hidden until the keyboard
              button opens it. -->
         <EditText
@@ -483,7 +560,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. Choose a movie file on this phone. 2. Tap 'Share as DLNA server'. 3. On the TV, open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie there. You can lock the phone while sharing — it keeps going. Stop with 'Stop sharing'."
+                android:text="1. Choose movie or photo files on this phone. 2. Tap 'Share as DLNA server'. 3. On the TV, open Roku Media Player, pick 'Roku Direct Remote Media Server', and play the movie or photo there. You can lock the phone while sharing — it keeps going. Stop with 'Stop sharing'."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
@@ -493,7 +570,7 @@
                 android:layout_height="56dp"
                 android:layout_marginTop="12dp"
                 android:background="@drawable/btn_sunset_orange"
-                android:text="Choose movie file(s)"
+                android:text="Choose movie or photo file(s)"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp"
@@ -504,7 +581,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="No movie chosen yet."
+                android:text="No movie or photo chosen yet."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
@@ -566,7 +643,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.32"
+            android:text="Direct Remote for Roku TV  •  v3.33"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
