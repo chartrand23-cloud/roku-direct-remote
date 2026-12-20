@@ -1,6 +1,7 @@
 package com.example.rokudirect
 
 import android.Manifest
+import android.app.DirectAction
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,6 +15,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +38,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -48,6 +51,7 @@ import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
+import java.util.function.Consumer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -222,6 +226,14 @@ class MainActivity : AppCompatActivity() {
         // v3.1: the two physical-remote buttons that were missing.
         bindKey(R.id.optionsButton, "Info")
         bindKey(R.id.replayButton, "InstantReplay")
+        // v3.36: captions toggle. "ClosedCaption" is the ECP
+        // key Roku voice remotes' captions command maps to;
+        // it is not in Roku's published key list, so some
+        // TVs/apps may ignore it — the star (Options) menu
+        // remains the fallback. Sleep timer opens its dialog.
+        bindKey(R.id.captionsButton, "ClosedCaption")
+        findViewById<Button>(R.id.sleepTimerButton)
+            .setOnClickListener { showSleepTimerDialog() }
 
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
@@ -360,7 +372,134 @@ class MainActivity : AppCompatActivity() {
                 this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 77)
         }
         RemoteControlsService.start(this)
+        // v3.36: if an assistant launched us to press a
+        // button, do it now that the TV address is restored.
+        handleRemoteIntent(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleRemoteIntent(intent)
+    }
+
+    // ---- Assistant voice control (v3.36) -------------------------
+    // Three ways in, all landing on the same button press:
+    //  1. Direct Actions: when the phone's default assistant
+    //     is summoned over this app it can list these actions
+    //     (onGetDirectActions) and perform one
+    //     (onPerformDirectAction). This is the mechanism a
+    //     default-assistant app uses over a foreground app.
+    //  2. App Actions: res/xml/shortcuts.xml declares a custom
+    //     intent + static shortcuts that fire
+    //     ACTION_REMOTE_KEY with a "key" extra (handled in
+    //     handleRemoteIntent). Google Assistant ingests those
+    //     from a Play release; other assistants may read the
+    //     shortcuts directly.
+    //  3. Deep link: directremote://key/VolumeUp.
+    // "Power" is special: it toggles, like the Power button.
+
+    private val assistantActions = listOf(
+        "volume_up" to "VolumeUp",
+        "volume_down" to "VolumeDown",
+        "mute" to "VolumeMute",
+        "play_pause" to "Play",
+        "home" to "Home",
+        "back" to "Back",
+        "power" to "Power",
+        "ok" to "Select",
+        "up" to "Up",
+        "down" to "Down",
+        "left" to "Left",
+        "right" to "Right",
+        "captions" to "ClosedCaption"
+    )
+
+    private fun pressAssistantKey(key: String): Boolean {
+        val known = assistantActions.any { it.second == key } ||
+            key in setOf("Rev", "Fwd", "Info", "InstantReplay")
+        if (!known) return false
+        if (key == "Power") togglePower() else sendKey(key)
+        return true
+    }
+
+    private fun handleRemoteIntent(intent: Intent?) {
+        if (intent == null) return
+        val key = when {
+            intent.action == ACTION_REMOTE_KEY ->
+                intent.getStringExtra("key")
+            intent.action == Intent.ACTION_VIEW &&
+                intent.data?.scheme == "directremote" ->
+                intent.data?.pathSegments?.firstOrNull()
+            else -> null
+        } ?: return
+        if (!pressAssistantKey(key)) {
+            setStatus("Assistant asked for unknown button: $key")
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    override fun onGetDirectActions(
+        cancellationSignal: CancellationSignal,
+        callback: Consumer<List<DirectAction>>
+    ) {
+        val actions = assistantActions.map { (id, key) ->
+            val extras = Bundle().apply {
+                putString("label", id.replace('_', ' '))
+                putString("key", key)
+                putString(
+                    "description",
+                    "Press the $key button on the Roku TV")
+            }
+            DirectAction.Builder(id).setExtras(extras).build()
+        }
+        callback.accept(actions)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    override fun onPerformDirectAction(
+        actionId: String,
+        arguments: Bundle?,
+        cancellationSignal: CancellationSignal?,
+        resultListener: Consumer<Bundle>
+    ) {
+        val key = assistantActions.firstOrNull { it.first == actionId }?.second
+        val ok = key != null && pressAssistantKey(key)
+        resultListener.accept(Bundle().apply {
+            putBoolean("success", ok)
+            if (key != null) putString("key", key)
+        })
+    }
+
+    // ---- Sleep timer (v3.36) ------------------------------------
+
+    private fun showSleepTimerDialog() {
+        val left = SleepTimerService.minutesLeft(this)
+        val labels = arrayOf(
+            "15 minutes", "30 minutes", "60 minutes", "90 minutes",
+            if (left > 0) "Turn off timer ($left min left)"
+            else "Turn off timer"
+        )
+        val minutes = intArrayOf(15, 30, 60, 90, 0)
+        AlertDialog.Builder(this)
+            .setTitle(
+                if (left > 0) "Sleep timer — $left min left"
+                else "Sleep timer")
+            .setItems(labels) { _, which ->
+                val m = minutes[which]
+                if (m > 0) {
+                    SleepTimerService.start(this, m)
+                    setStatus("Sleep timer: TV off in $m minutes.")
+                    toast("TV will turn off in $m minutes.")
+                } else {
+                    SleepTimerService.cancel(this)
+                    setStatus("Sleep timer off.")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -1662,6 +1801,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val ACTION_REMOTE_KEY =
+            "com.example.rokudirect.ACTION_REMOTE_KEY"
+
         private val HELP_TEXT = """
             GETTING CONNECTED
 
@@ -1682,7 +1824,15 @@ class MainActivity : AppCompatActivity() {
 
             Tap "Apps" to see the streaming channels installed on the TV — tap one to open it. The ones you use most move to the front. Tap "Input" (top row) to switch the TV between Live TV, HDMI 1-4 and AV.
 
-            VOICE AND KEYBOARD
+            CAPTIONS AND SLEEP TIMER
+
+Tap "CC Captions" to toggle captions where the TV/app supports it; if nothing happens, press the star (Options) button during playback and pick Closed captioning there. Tap "Sleep timer" to have the TV turn itself off in 15, 30, 60 or 90 minutes; the notification shows the time left and can cancel it.
+
+ASSISTANT VOICE CONTROL
+
+If this app is on screen and you summon your phone's default assistant, it can press buttons for you — volume, mute, play/pause, home, back, power, OK and the arrows.
+
+VOICE AND KEYBOARD
 
             Tap the microphone and speak: "Netflix", "volume up", "set volume to 20", "pause", "home" and more. Anything it does not recognise gets typed into the TV's search box.
 
