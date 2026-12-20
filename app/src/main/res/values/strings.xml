@@ -10,4 +10,12 @@
         <item>send $key to the TV</item>
         <item>turn the TV $key</item>
     </string-array>
+    <string name="shortcut_volume_up">Volume up</string>
+    <string name="shortcut_volume_up_long">TV volume up</string>
+    <string name="shortcut_volume_down">Volume down</string>
+    <string name="shortcut_volume_down_long">TV volume down</string>
+    <string name="shortcut_mute">Mute</string>
+    <string name="shortcut_mute_long">Mute the TV</string>
+    <string name="shortcut_play_pause">Play / Pause</string>
+    <string name="shortcut_play_pause_long">Play or pause the TV</string>
 </resources>
