@@ -37,11 +37,30 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- v3.36: assistant voice control. App Actions
+                 (shortcuts.xml) and other assistants can fire
+                 this action with a "key" extra naming the
+                 remote button to press. -->
+            <intent-filter>
+                <action android:name="com.example.rokudirect.ACTION_REMOTE_KEY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- v3.36: deep link form, directremote://key/VolumeUp -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="directremote" android:host="key" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- v3.17: private listening runs as a foreground service
@@ -68,6 +87,13 @@
              Not exported. -->
         <service
             android:name=".RemoteControlsService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- v3.36: sleep timer countdown; sends PowerOff
+             when it fires. Not exported. -->
+        <service
+            android:name=".SleepTimerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
