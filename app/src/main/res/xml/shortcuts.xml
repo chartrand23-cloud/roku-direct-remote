@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.36: assistant voice control (App Actions).
+     The custom intent lets an assistant ask for a remote
+     button by name; the static shortcuts below are the
+     common buttons with the key already filled in, and
+     also show on long-press of the app icon. Fulfillment
+     is MainActivity handling ACTION_REMOTE_KEY. -->
+<shortcuts
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <capability
+        android:name="custom.actions.intent.REMOTE_KEY"
+        app:queryPatterns="@array/remote_key_queries">
+        <intent
+            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
+            android:targetPackage="com.example.rokudirect"
+            android:targetClass="com.example.rokudirect.MainActivity">
+            <parameter
+                android:name="key"
+                android:key="key"
+                android:mimeType="https://schema.org/Text" />
+        </intent>
+    </capability>
+
+    <shortcut
+        android:shortcutId="volume_up"
+        android:enabled="true"
+        android:icon="@drawable/ic_volume_up"
+        android:shortcutShortLabel="Volume up"
+        android:shortcutLongLabel="TV volume up">
+        <intent
+            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
+            android:targetPackage="com.example.rokudirect"
+            android:targetClass="com.example.rokudirect.MainActivity">
+            <extra android:name="key" android:value="VolumeUp" />
+        </intent>
+        <capability-binding android:key="custom.actions.intent.REMOTE_KEY">
+            <parameter-binding android:key="key" android:value="VolumeUp" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="volume_down"
+        android:enabled="true"
+        android:icon="@drawable/ic_volume_down"
+        android:shortcutShortLabel="Volume down"
+        android:shortcutLongLabel="TV volume down">
+        <intent
+            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
+            android:targetPackage="com.example.rokudirect"
+            android:targetClass="com.example.rokudirect.MainActivity">
+            <extra android:name="key" android:value="VolumeDown" />
+        </intent>
+        <capability-binding android:key="custom.actions.intent.REMOTE_KEY">
+            <parameter-binding android:key="key" android:value="VolumeDown" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="mute"
+        android:enabled="true"
+        android:icon="@drawable/ic_volume_mute"
+        android:shortcutShortLabel="Mute"
+        android:shortcutLongLabel="Mute the TV">
+        <intent
+            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
+            android:targetPackage="com.example.rokudirect"
+            android:targetClass="com.example.rokudirect.MainActivity">
+            <extra android:name="key" android:value="VolumeMute" />
+        </intent>
+        <capability-binding android:key="custom.actions.intent.REMOTE_KEY">
+            <parameter-binding android:key="key" android:value="VolumeMute" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="play_pause"
+        android:enabled="true"
+        android:icon="@drawable/ic_play_pause"
+        android:shortcutShortLabel="Play / Pause"
+        android:shortcutLongLabel="Play or pause the TV">
+        <intent
+            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
+            android:targetPackage="com.example.rokudirect"
+            android:targetClass="com.example.rokudirect.MainActivity">
+            <extra android:name="key" android:value="Play" />
+        </intent>
+        <capability-binding android:key="custom.actions.intent.REMOTE_KEY">
+            <parameter-binding android:key="key" android:value="Play" />
+        </capability-binding>
+    </shortcut>
+
+</shortcuts>
