@@ -368,6 +368,27 @@
                 android:tint="@color/text_primary" />
         </LinearLayout>
 
+        <!-- v3.36: captions toggle + sleep timer. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+            <Button android:id="@+id/captionsButton" android:layout_width="0dp"
+                android:layout_height="52dp" android:layout_weight="1"
+                android:background="@drawable/btn_sunset_orange"
+                android:text="CC  Captions" android:textAllCaps="false"
+                android:textColor="@color/text_primary" android:textSize="15sp"
+                android:textStyle="bold" />
+            <Button android:id="@+id/sleepTimerButton" android:layout_width="0dp"
+                android:layout_height="52dp" android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/btn_sunset_purple"
+                android:text="Sleep timer" android:textAllCaps="false"
+                android:textColor="@color/text_primary" android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- Small voice / keyboard / private listening icon buttons. -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -599,7 +620,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.35"
+            android:text="Direct Remote for Roku TV  •  v3.36"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
