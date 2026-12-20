@@ -459,8 +459,8 @@ class MainActivity : AppCompatActivity() {
     @RequiresApi(Build.VERSION_CODES.Q)
     override fun onPerformDirectAction(
         actionId: String,
-        arguments: Bundle?,
-        cancellationSignal: CancellationSignal?,
+        arguments: Bundle,
+        cancellationSignal: CancellationSignal,
         resultListener: Consumer<Bundle>
     ) {
         val key = assistantActions.firstOrNull { it.first == actionId }?.second
