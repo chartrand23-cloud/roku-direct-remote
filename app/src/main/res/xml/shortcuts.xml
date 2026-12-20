@@ -14,8 +14,8 @@
         android:shortcutId="volume_up"
         android:enabled="true"
         android:icon="@drawable/ic_volume_up"
-        android:shortcutShortLabel="Volume up"
-        android:shortcutLongLabel="TV volume up">
+        android:shortcutShortLabel="@string/shortcut_volume_up"
+        android:shortcutLongLabel="@string/shortcut_volume_up_long">
         <intent
             android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
             android:targetPackage="com.example.rokudirect"
@@ -28,8 +28,8 @@
         android:shortcutId="volume_down"
         android:enabled="true"
         android:icon="@drawable/ic_volume_down"
-        android:shortcutShortLabel="Volume down"
-        android:shortcutLongLabel="TV volume down">
+        android:shortcutShortLabel="@string/shortcut_volume_down"
+        android:shortcutLongLabel="@string/shortcut_volume_down_long">
         <intent
             android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
             android:targetPackage="com.example.rokudirect"
@@ -42,8 +42,8 @@
         android:shortcutId="mute"
         android:enabled="true"
         android:icon="@drawable/ic_volume_mute"
-        android:shortcutShortLabel="Mute"
-        android:shortcutLongLabel="Mute the TV">
+        android:shortcutShortLabel="@string/shortcut_mute"
+        android:shortcutLongLabel="@string/shortcut_mute_long">
         <intent
             android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
             android:targetPackage="com.example.rokudirect"
@@ -56,8 +56,8 @@
         android:shortcutId="play_pause"
         android:enabled="true"
         android:icon="@drawable/ic_play_pause"
-        android:shortcutShortLabel="Play / Pause"
-        android:shortcutLongLabel="Play or pause the TV">
+        android:shortcutShortLabel="@string/shortcut_play_pause"
+        android:shortcutLongLabel="@string/shortcut_play_pause_long">
         <intent
             android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
             android:targetPackage="com.example.rokudirect"
