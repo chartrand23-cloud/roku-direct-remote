@@ -190,7 +190,7 @@ class MainActivity : AppCompatActivity() {
             toast("Added $added file(s).")
         }
 
-    // v3.37 TEST: VPN permission for the voice-route probe.
+    // v3.38 TEST: VPN permission for the voice-route probe.
     private val vpnPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             if (r.resultCode == RESULT_OK) runVoiceRouteProbe()
@@ -244,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.captionsButton, "ClosedCaption")
         findViewById<Button>(R.id.sleepTimerButton)
             .setOnClickListener { showSleepTimerDialog() }
-        // v3.37 TEST: voice-route (VPN) probe.
+        // v3.38 TEST: voice-route (VPN) probe.
         findViewById<Button>(R.id.voiceRouteTestButton)
             .setOnClickListener { startVoiceRouteTest() }
 
@@ -486,7 +486,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Sleep timer (v3.36) ------------------------------------
 
-    // ---- v3.37 TEST: VPN voice-route probe -------------------------
+    // ---- v3.38 TEST: VPN voice-route probe -------------------------
     // Claims only 172.29.243.225/32 via VpnService, forwards it to
     // the saved TV address, then asks that address for
     // /query/device-info. Success = the TV answered on its Wi-Fi
@@ -511,17 +511,20 @@ class MainActivity : AppCompatActivity() {
         }
         startService(start)
         executor.execute {
-            var result: String
+            var result: String = ""
             try {
-                Thread.sleep(900)
+                var waited = 0
+                while (!VoiceRouteVpnService.running && waited < 3000) {
+                    Thread.sleep(150); waited += 150
+                }
                 if (!VoiceRouteVpnService.running) {
                     result = "FAILED to start: " +
                         (VoiceRouteVpnService.lastError ?: "VPN did not start")
                 } else {
                     Socket().use { sock ->
                         sock.connect(
-                            InetSocketAddress(VoiceRouteVpnService.VOICE_IP, 8060), 6000)
-                        sock.soTimeout = 6000
+                            InetSocketAddress(VoiceRouteVpnService.VOICE_IP, 8060), 8000)
+                        sock.soTimeout = 8000
                         sock.getOutputStream().write(
                             ("GET /query/device-info HTTP/1.0\r\n" +
                                 "Host: ${VoiceRouteVpnService.VOICE_IP}\r\n\r\n")
@@ -546,6 +549,7 @@ class MainActivity : AppCompatActivity() {
                     "not answer (${e.javaClass.simpleName}: ${e.message}). " +
                     (VoiceRouteVpnService.lastError ?: "")
             } finally {
+                result = result + "\n" + VoiceRouteVpnService.diag()
                 val stop = Intent(this, VoiceRouteVpnService::class.java).apply {
                     action = VoiceRouteVpnService.ACTION_STOP
                 }
