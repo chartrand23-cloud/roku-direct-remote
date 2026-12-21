@@ -13,7 +13,6 @@ import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.CancellationSignal
@@ -49,8 +48,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
@@ -190,22 +187,6 @@ class MainActivity : AppCompatActivity() {
             toast("Added $added file(s).")
         }
 
-    // v3.38 TEST: VPN permission for the voice-route probe.
-    // v3.40: the same permission flow also serves TV voice
-    // search; pendingVpnAction says which one asked.
-    private var pendingVpnAction: String = "probe"
-    private val vpnPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-            if (r.resultCode == RESULT_OK) {
-                if (pendingVpnAction == "voice") startTvVoiceSearch()
-                else runVoiceRouteProbe()
-            } else toast("VPN permission declined — voice test cancelled.")
-        }
-
-    // v3.40 TEST: running TV voice-search session, if any.
-    private var tvVoiceSession: TvVoiceSearchSession? = null
-    private var ecpVoiceSession: EcpVoiceSearchSession? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -253,40 +234,6 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.captionsButton, "ClosedCaption")
         findViewById<Button>(R.id.sleepTimerButton)
             .setOnClickListener { showSleepTimerDialog() }
-        // v3.38 TEST: voice-route (VPN) probe.
-        findViewById<Button>(R.id.voiceRouteTestButton)
-            .setOnClickListener { startVoiceRouteTest() }
-
-        // v3.40 TEST: TV voice search — press and hold, speak,
-        // release. The TV does the recognising (see
-        // TvVoiceSearch.kt). Existing voice button untouched.
-        val tvVoiceButton = findViewById<Button>(R.id.tvVoiceSearchButton)
-        tvVoiceButton.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true
-                    startTvVoiceSearch()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    tvVoiceSession?.requestStop()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val ecpVoiceButton = findViewById<Button>(R.id.ecpVoiceSearchButton)
-        ecpVoiceButton.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { v.isPressed = true; startEcpVoiceSearch(); true }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false; ecpVoiceSession?.requestStop(); true }
-                else -> false
-            }
-        }
-
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
         // Mirror removed (Smart View demands hotspot off).
@@ -524,152 +471,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Sleep timer (v3.36) ------------------------------------
-
-    // ---- v3.38 TEST: VPN voice-route probe -------------------------
-    // Claims only 172.29.243.225/32 via VpnService, forwards it to
-    // the saved TV address, then asks that address for
-    // /query/device-info. Success = the TV answered on its Wi-Fi
-    // Direct address, which is what TV voice search needs.
-    private fun startVoiceRouteTest() {
-        val ip = prefs().getString("tv_ip", null)
-        if (ip.isNullOrBlank()) {
-            toast("No TV saved yet — find your TV first, then test.")
-            return
-        }
-        val prepare = VpnService.prepare(this)
-        if (prepare != null) {
-            pendingVpnAction = "probe"
-            vpnPermissionLauncher.launch(prepare)
-        } else runVoiceRouteProbe()
-    }
-
-    // ---- v3.40 TEST: TV voice search -------------------------------
-    // Press-and-hold button: VPN route up, Wi-Fi-remote
-    // protocol on UDP 7700, Search held, mic streamed to the
-    // TV, Search released on button-up. See TvVoiceSearch.kt.
-    private fun startTvVoiceSearch() {
-        if (tvVoiceSession?.running == true) return
-        val ip = prefs().getString("tv_ip", null)
-        if (ip.isNullOrBlank()) {
-            toast("No TV saved yet — find your TV first, then hold to talk.")
-            return
-        }
-        if (ContextCompat.checkSelfPermission(
-                this, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(
-                this, arrayOf(Manifest.permission.RECORD_AUDIO), 102)
-            toast("Allow microphone access, then hold the button again.")
-            return
-        }
-        val prepare = VpnService.prepare(this)
-        if (prepare != null) {
-            pendingVpnAction = "voice"
-            vpnPermissionLauncher.launch(prepare)
-            toast("Allow the voice route, then hold the button and speak.")
-            return
-        }
-        val session = TvVoiceSearchSession(
-            this, ip,
-            onStatus = { msg -> runOnUiThread { setStatus(msg) } },
-            onDone = { report ->
-                runOnUiThread {
-                    setStatus("TV voice search finished.\n$report")
-                    AlertDialog.Builder(this)
-                        .setTitle("TV voice search (test)")
-                        .setMessage(report)
-                        .setPositiveButton("OK", null)
-                        .show()
-                }
-            }
-        )
-        tvVoiceSession = session
-        session.start()
-    }
-
-    private fun startEcpVoiceSearch() {
-        if (ecpVoiceSession?.running == true) return
-        val ip = prefs().getString("tv_ip", null)
-        if (ip.isNullOrBlank()) { toast("No TV saved yet — find your TV first."); return }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 102)
-            toast("Allow microphone access, then hold the button again."); return
-        }
-        val session = EcpVoiceSearchSession(ip,
-            onStatus = { msg -> runOnUiThread { setStatus(msg) } },
-            onDone = { report -> runOnUiThread {
-                setStatus("TV voice search ecp-2 finished.\n$report")
-                AlertDialog.Builder(this).setTitle("TV voice search ecp-2 (test)")
-                    .setMessage(report).setPositiveButton("OK", null).show()
-            } })
-        ecpVoiceSession = session; session.start()
-    }
-
-    private fun runVoiceRouteProbe() {
-        val ip = prefs().getString("tv_ip", null) ?: return
-        setStatus("Voice route test: starting VPN route to TV $ip …")
-        val start = Intent(this, VoiceRouteVpnService::class.java).apply {
-            action = VoiceRouteVpnService.ACTION_START
-            putExtra(VoiceRouteVpnService.EXTRA_TV_IP, ip)
-        }
-        startService(start)
-        executor.execute {
-            var result: String = ""
-            try {
-                var waited = 0
-                while ((!VoiceRouteVpnService.running || !VoiceRouteVpnService.ready) && waited < 5000) {
-                    Thread.sleep(150); waited += 150
-                }
-                if (!VoiceRouteVpnService.running || !VoiceRouteVpnService.ready) {
-                    result = "FAILED to start: " +
-                        (VoiceRouteVpnService.lastError ?: "VPN did not start")
-                } else {
-                    Thread.sleep(300)
-                    Socket().use { sock ->
-                        sock.connect(
-                            InetSocketAddress(VoiceRouteVpnService.VOICE_IP, 8060), 8000)
-                        sock.soTimeout = 8000
-                        sock.getOutputStream().write(
-                            ("GET /query/device-info HTTP/1.0\r\n" +
-                                "Host: ${VoiceRouteVpnService.VOICE_IP}\r\n\r\n")
-                                .toByteArray())
-                        sock.getOutputStream().flush()
-                        val body = sock.getInputStream().readBytes()
-                            .toString(Charsets.UTF_8)
-                        val name = Regex("<friendly-device-name>([^<]+)")
-                            .find(body)?.groupValues?.get(1)
-                        result = if (body.contains("device-info") || name != null)
-                            "SUCCESS — TV answered on " +
-                                "${VoiceRouteVpnService.VOICE_IP}" +
-                                (if (name != null) " ($name)" else "") +
-                                ". The VPN route works; TV voice " +
-                                "search is possible next."
-                        else "Connected, but unexpected reply: " +
-                            body.take(160)
-                    }
-                }
-            } catch (e: Exception) {
-                result = "FAILED — ${VoiceRouteVpnService.VOICE_IP} did " +
-                    "not answer (${e.javaClass.simpleName}: ${e.message}). " +
-                    (VoiceRouteVpnService.lastError ?: "")
-            } finally {
-                result = result + "\n" + VoiceRouteVpnService.diag()
-                val stop = Intent(this, VoiceRouteVpnService::class.java).apply {
-                    action = VoiceRouteVpnService.ACTION_STOP
-                }
-                startService(stop)
-            }
-            runOnUiThread {
-                setStatus("Voice route test: $result")
-                AlertDialog.Builder(this)
-                    .setTitle("Voice route test")
-                    .setMessage(result)
-                    .setPositiveButton("OK", null)
-                    .show()
-            }
-        }
-    }
 
     private fun showSleepTimerDialog() {
         val left = SleepTimerService.minutesLeft(this)
@@ -1733,14 +1534,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // v3.47: expanded phone-side voice phrases (Gemini's
+    // suggestions, relayed by Louis): resume/replay, unmute,
+    // softer, options/info/star, switch to/go to/put on an
+    // app, turn on/off, subtitles, headphones, and
+    // search/find/watch <title> via Roku cross-app search.
+    // Order matters: "unmute" contains "mute", "turn on
+    // subtitles" is not power, "volume down" is not Down.
     private fun handleVoiceCommand(heard: String) {
         val s = heard.lowercase(Locale.getDefault()).trim()
+            .trimEnd('.', '!', '?')
         val num = Regex("\\d+").find(s)?.value?.toIntOrNull()
+        // search/find/watch/play <title>: cross-app search,
+        // unless the title is just a known app ("watch
+        // Netflix" opens Netflix, handled below).
+        val titleQuery = Regex(
+            "^(?:please )?(?:search for|search|find|look for|watch|play)\\s+(.+)$")
+            .find(s)?.groupValues?.get(1)?.trim()
+        val knownApps = listOf("live tv", "media player", "roku channel",
+            "netflix", "apple tv", "crave", "paramount", "youtube",
+            "tubi", "disney", "prime")
         when {
             num != null && s.contains("volume") && (s.contains("to") || s.contains("set")) ->
                 setVolume(num)
-            num != null && s.contains("volume up") -> repeatKey("VolumeUp", num)
-            num != null && s.contains("volume down") -> repeatKey("VolumeDown", num)
+            num != null && (s.contains("volume up") || s.contains("louder")) ->
+                repeatKey("VolumeUp", num)
+            num != null && (s.contains("volume down") || s.contains("quieter") ||
+                s.contains("softer")) -> repeatKey("VolumeDown", num)
+            // Captions / headphones before power: "turn on
+            // subtitles" and "turn off headphones" are not TV power.
+            s.contains("subtitle") || s.contains("caption") ||
+                s.contains("closed caption") -> sendKey("ClosedCaption")
+            s.contains("headphone") || s.contains("private listening") -> {
+                val wantOff = s.contains("off") || s.contains("stop")
+                val wantOn = s.contains(" on") || s.contains("start")
+                if ((!wantOff && !wantOn) ||
+                    (wantOff && PrivateListeningService.isRunning) ||
+                    (wantOn && !PrivateListeningService.isRunning))
+                    togglePrivateListening()
+                else setStatus("Private listening already " +
+                    if (wantOff) "off." else "on.")
+            }
+            s.contains("turn on") || s.contains("power on") ||
+                s == "tv on" -> sendKey("PowerOn")
+            s.contains("turn off") || s.contains("power off") ||
+                s == "tv off" -> sendKey("PowerOff")
+            // Apps: also covers "switch to / go to / put on X".
             s.contains("live tv") || s.contains("tv guide") || s == "guide" ->
                 launchApp("tvinput.dtv")
             s.contains("media player") -> launchApp(2213)
@@ -1753,21 +1592,59 @@ class MainActivity : AppCompatActivity() {
             s.contains("tubi") -> launchApp(41468)
             s.contains("disney") -> launchApp(291097)
             s.contains("prime") -> launchApp(13)
-            s.contains("volume up") || s == "louder" -> sendKey("VolumeUp")
-            s.contains("volume down") || s == "quieter" -> sendKey("VolumeDown")
+            !titleQuery.isNullOrBlank() &&
+                knownApps.none { titleQuery.contains(it) } ->
+                searchTitle(titleQuery)
+            s.contains("volume up") || s.contains("louder") ||
+                s.contains("turn it up") || s.contains("turn up") ->
+                sendKey("VolumeUp")
+            s.contains("volume down") || s.contains("quieter") ||
+                s.contains("softer") || s.contains("turn it down") ||
+                s.contains("turn down") -> sendKey("VolumeDown")
+            // Unmute before mute: the TV only has a mute toggle,
+            // so this presses it — correct when muted, which is
+            // when anyone says "unmute".
+            s.contains("unmute") -> sendKey("VolumeMute")
             s.contains("mute") -> sendKey("VolumeMute")
-            s.contains("home") -> sendKey("Home")
-            s.contains("back") -> sendKey("Back")
-            s.contains("pause") || s.contains("play") -> sendKey("Play")
+            s.contains("options") || s.contains("info") ||
+                s == "star" || s.contains("star button") -> sendKey("Info")
+            s.contains("replay") -> sendKey("InstantReplay")
+            s.contains("resume") || s.contains("pause") ||
+                s.contains("play") -> sendKey("Play")
             s.contains("rewind") -> sendKey("Rev")
             s.contains("fast forward") -> sendKey("Fwd")
-            s.contains("up") -> sendKey("Up")
-            s.contains("down") -> sendKey("Down")
+            s.contains("home") -> sendKey("Home")
+            s.contains("back") -> sendKey("Back")
+            s == "up" || s.contains("go up") || s.contains("move up") ->
+                sendKey("Up")
+            s == "down" || s.contains("go down") || s.contains("move down") ->
+                sendKey("Down")
             s.contains("left") -> sendKey("Left")
             s.contains("right") -> sendKey("Right")
             s.contains("ok") || s.contains("select") || s.contains("enter") ->
                 sendKey("Select")
             else -> sendTypedText(heard)
+        }
+    }
+
+    // v3.47: Roku cross-app search. ECP POST
+    // /search/browse?keyword=<title> opens Roku Search with
+    // results across apps. If the TV rejects it, fall back
+    // to opening Search and typing the title.
+    private fun searchTitle(title: String) {
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
+        val enc = URLEncoder.encode(title, "UTF-8").replace("+", "%20")
+        executor.execute {
+            val code = postCode("/search/browse?keyword=$enc", ip)
+            runOnUiThread {
+                if (code in 200..299)
+                    setStatus("Searching the TV for \"$title\" — HTTP $code")
+                else {
+                    setStatus("Search browse HTTP $code — typing it instead.")
+                    searchForApp(title)
+                }
+            }
         }
     }
 
@@ -2032,7 +1909,7 @@ If this app is on screen and you summon your phone's default assistant, it can p
 
 VOICE AND KEYBOARD
 
-            Tap the microphone and speak: "Netflix", "volume up", "set volume to 20", "pause", "home" and more. Anything it does not recognise gets typed into the TV's search box.
+            Tap the microphone and speak: "Netflix", "put on YouTube", "volume up", "softer", "set volume to 20", "pause", "resume", "replay", "unmute", "subtitles", "headphones", "turn off", "home", "search for Dune" and more. Anything it does not recognise gets typed into the TV's search box.
 
             Tap the keyboard button to type on the TV. Letters go to the TV as you type them. Tap the keyboard button again to hide it.
 
