@@ -620,7 +620,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.42 test"
+            android:text="Direct Remote for Roku TV  •  v3.43 test"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -630,7 +630,7 @@
             android:layout_width="match_parent" android:layout_height="56dp"
             android:layout_marginTop="10dp"
             android:background="@drawable/btn_sunset_coral"
-            android:text="🎤 Hold to talk — TV voice search (v3.42 test)"
+            android:text="🎤 Hold to talk — TV voice search (v3.43 test)"
             android:textAllCaps="false"
             android:textColor="@color/text_primary" android:textSize="15sp" />
 
@@ -638,7 +638,7 @@
             android:layout_width="match_parent" android:layout_height="56dp"
             android:layout_marginTop="10dp"
             android:background="@drawable/btn_sunset_coral"
-            android:text="🎤 Hold to talk — TV voice search ecp-2 (v3.42 test)"
+            android:text="🎤 Hold to talk — TV voice search ecp-2 (v3.43 test)"
             android:textAllCaps="false"
             android:textColor="@color/text_primary" android:textSize="15sp" />
 
