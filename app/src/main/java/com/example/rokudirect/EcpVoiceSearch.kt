@@ -10,7 +10,7 @@ import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 
-// v3.45 TEST probe round 2 (ecp-2 voice).
+// v3.46 TEST probe round 2 (ecp-2 voice).
 // v3.44: auth 200, key-down Search 200, 24 audio request
 // names all 404, binary WS frame -> TV closed socket.
 // Official Roku app voice also only works on Wi-Fi, not
@@ -146,7 +146,7 @@ class EcpVoiceSearchSession(
         try {
             capturing = true
             Thread({ captureLoop() }, "ecp-voice-mic").apply { isDaemon = true; start() }
-            note("v3.45 ecp-2 probe round 2: connecting ws://$tvIp:8060/ecp-session …")
+            note("v3.46 ecp-2 probe round 2: connecting ws://$tvIp:8060/ecp-session …")
             val sock = EcpWebSocket(tvIp); ws = sock
             if (!sock.connect()) { note("WS connect failed"); return }
             note("WS connected, phoneIp=${localIp()}")

@@ -14,6 +14,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.PortUnreachableException
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -91,7 +92,10 @@ class VoiceRouteVpnService : VpnService() {
             diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""; diagFirst = ""; diagZeroReads.set(0)
             diagUdpOut.set(0); diagUdpIn.set(0); diagUdpNote = ""; ready = false
         }
-        internal fun note(s: String) { diagNote = s }
+        @Synchronized
+        internal fun note(s: String) {
+            diagNote = if (diagNote.isEmpty()) s else "$diagNote | $s"
+        }
     }
 
     private var tun: ParcelFileDescriptor? = null
@@ -354,10 +358,14 @@ class VoiceRouteVpnService : VpnService() {
     }
 
     /** Local address on interface whose subnet contains tvIp. */
-    private fun localAddrForTv(): Inet4Address? {
+    private fun localAddrForTv(
+        diagnostic: ((String) -> Unit)? = null
+    ): Inet4Address? {
         return try {
             val tv = ipBytes(tvIp)
             val ifaces = NetworkInterface.getNetworkInterfaces()
+            val candidates = mutableListOf<Triple<NetworkInterface, Inet4Address, Int>>()
+            val seen = mutableListOf<String>()
             while (ifaces.hasMoreElements()) {
                 val ni = ifaces.nextElement()
                 if (!ni.isUp || ni.isLoopback) continue
@@ -365,16 +373,38 @@ class VoiceRouteVpnService : VpnService() {
                     val addr = ia.address
                     if (addr !is Inet4Address) continue
                     val prefix = ia.networkPrefixLength.toInt()
-                    if (prefix in 1..32 &&
-                        sameSubnet(addr.address, tv, prefix)) {
-                        note("upstream bind ${ni.name} ${addr.hostAddress}/$prefix")
-                        return addr
-                    }
+                    seen.add("${ni.name}:${addr.hostAddress}/$prefix")
+                    candidates.add(Triple(ni, addr, prefix))
                 }
             }
+            val exact = candidates.firstOrNull { (_, addr, prefix) ->
+                prefix in 1..32 && sameSubnet(addr.address, tv, prefix)
+            }
+            if (exact != null) {
+                val (ni, addr, prefix) = exact
+                val message = "upstream bind ${ni.name} ${addr.hostAddress}/$prefix"
+                note(message)
+                diagnostic?.invoke(message)
+                return addr
+            }
+            val fallback = candidates.firstOrNull { (_, addr, _) ->
+                sameSubnet(addr.address, tv, 24)
+            }
+            if (fallback != null) {
+                val (ni, addr, prefix) = fallback
+                val message = "upstream bind ${ni.name} ${addr.hostAddress}/$prefix (fallback /24)"
+                note(message)
+                diagnostic?.invoke(message)
+                return addr
+            }
+            val message = "no local iface for $tvIp; seen=[${seen.joinToString(", ")}]"
+            note(message)
+            diagnostic?.invoke(message)
             null
         } catch (e: Exception) {
-            note("iface lookup: ${e.message}")
+            val message = "iface lookup: ${e.message}"
+            note(message)
+            diagnostic?.invoke(message)
             null
         }
     }
@@ -509,7 +539,7 @@ class VoiceRouteVpnService : VpnService() {
     private fun openUdpUpstream(dstPort: Int): DatagramSocket? {
         // Prefer tether-interface bind: network bind can force
         // cellular and silently drop hotspot-client traffic.
-        val local = localAddrForTv()
+        val local = localAddrForTv { udpNote(it) }
         val attempts = mutableListOf<Pair<String, Inet4Address?>>()
         if (local != null) attempts.add("ifacebind" to local)
         attempts.add("protect" to null)
@@ -517,12 +547,12 @@ class VoiceRouteVpnService : VpnService() {
             try {
                 val sock = DatagramSocket(null)
                 sock.reuseAddress = true
+                protect(sock)
                 if (bindAddr != null) {
                     sock.bind(InetSocketAddress(bindAddr, udpUpstreamPort))
                 } else if (udpUpstreamPort != 0) {
                     sock.bind(InetSocketAddress(udpUpstreamPort))
                 }
-                protect(sock)
                 sock.connect(InetSocketAddress(tvIp, dstPort))
                 udpNote("upstream $label local=${sock.localSocketAddress} -> $tvIp:$dstPort")
                 return sock
@@ -547,7 +577,10 @@ class VoiceRouteVpnService : VpnService() {
                 diagUdpIn.incrementAndGet()
             }
         } catch (e: Exception) {
-            udpNote("udp pump ended: ${e.javaClass.simpleName} ${e.message} (ICMP unreachable = no listener at tvIp:7700)")
+            val diagnostic = if (e is PortUnreachableException) {
+                " (ICMP unreachable = no listener at tvIp:7700)"
+            } else ""
+            udpNote("udp pump ended: ${e.javaClass.simpleName} ${e.message}$diagnostic")
         }
     }
 
