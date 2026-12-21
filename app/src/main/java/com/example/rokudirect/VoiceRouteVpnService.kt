@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * v3.38 TEST ONLY: VPN-route probe for Roku voice search.
+ * v3.39 TEST ONLY: VPN-route probe for Roku voice search.
  *
  * v3.37 failed on Louis's hotspot (2026-12-21): probe socket was
  * captured by the TUN (source 10.99.0.2) but connect timed out.
@@ -58,6 +58,11 @@ class VoiceRouteVpnService : VpnService() {
         val diagPayloadBytes = AtomicInteger(0)
         @Volatile var diagNote: String = ""
             private set
+        @Volatile var diagFirst: String = ""
+            private set
+        @Volatile var ready = false
+            private set
+        val diagZeroReads = AtomicInteger(0)
 
         fun diag(): String =
             "diag: packets=${diagPackets.get()} syn=${diagSyn.get()} " +
@@ -65,12 +70,14 @@ class VoiceRouteVpnService : VpnService() {
                 "upstream=${diagUpstreamOk.get()}/${diagUpstreamTries.get()} " +
                 "tunWrites=${diagTunWrites.get()} " +
                 "payload=${diagPayloadBytes.get()}B" +
+                " zeroReads=${diagZeroReads.get()}" +
+                (if (diagFirst.isNotEmpty()) " first=[$diagFirst]" else "") +
                 (if (diagNote.isNotEmpty()) " note=$diagNote" else "")
 
         internal fun resetDiag() {
             diagPackets.set(0); diagSyn.set(0); diagSynAckSent.set(0)
             diagUpstreamTries.set(0); diagUpstreamOk.set(0)
-            diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""
+            diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""; diagFirst = ""; diagZeroReads.set(0); ready = false
         }
         internal fun note(s: String) { diagNote = s }
     }
@@ -121,6 +128,7 @@ class VoiceRouteVpnService : VpnService() {
                 .addAddress("10.99.0.2", 32)
                 .addRoute(VOICE_IP, 32)
                 .addAllowedApplication(packageName)
+                .setBlocking(true)
             tun = builder.establish()
                 ?: throw IllegalStateException("VPN permission not granted")
             tunOut = FileOutputStream(tun!!.fileDescriptor)
@@ -135,7 +143,7 @@ class VoiceRouteVpnService : VpnService() {
     }
 
     private fun stopVpn() {
-        active = false; running = false
+        active = false; running = false; ready = false
         synchronized(conns) {
             conns.values.forEach { try { it.upstream.close() } catch (_: Exception) {} }
             conns.clear()
@@ -146,21 +154,56 @@ class VoiceRouteVpnService : VpnService() {
 
     private fun readLoop() {
         val input = FileInputStream(tun!!.fileDescriptor)
-        val buf = ByteArray(32767)
+        val buf = ByteArray(65535)
+        ready = true
+        note("tun read loop ready")
         while (active) {
             val n = try { input.read(buf) } catch (e: Exception) {
-                if (active) note("tun read error: ${e.message}")
+                if (active) note("tun read error: ${e.javaClass.simpleName} ${e.message}")
                 -1
             }
-            if (n <= 0) {
-                if (active) note("tun read ended n=$n")
+            if (n == 0) {
+                // Non-blocking TUN returns 0 when no packet is
+                // waiting (v3.38 bug: loop broke here after 1
+                // packet). setBlocking(true) should prevent it;
+                // if it still happens, wait briefly and continue.
+                diagZeroReads.incrementAndGet()
+                try { Thread.sleep(20) } catch (_: Exception) {}
+                continue
+            }
+            if (n < 0) {
+                if (active) note("tun read EOF n=$n")
                 break
             }
-            diagPackets.incrementAndGet()
+            if (diagPackets.incrementAndGet() == 1) {
+                diagFirst = summarize(buf, n)
+            }
             try { handlePacket(buf.copyOf(n)) } catch (e: Exception) {
                 note("packet error: ${e.javaClass.simpleName} ${e.message}")
             }
         }
+        ready = false
+    }
+
+    /** Header summary of a packet, for diag (first packet only). */
+    private fun summarize(p: ByteArray, n: Int): String {
+        val hex = (0 until minOf(n, 20)).joinToString(" ") {
+            "%02x".format(p[it].toInt() and 0xFF)
+        }
+        if (n < 20) return "len=$n hex=$hex"
+        val ver = p[0].toInt() shr 4
+        if (ver != 4) return "len=$n ver=$ver hex=$hex"
+        fun ip(o: Int) = (0..3).joinToString(".") {
+            (p[o + it].toInt() and 0xFF).toString()
+        }
+        val ihl = (p[0].toInt() and 0x0F) * 4
+        var extra = ""
+        if (p[9].toInt() == 6 && n >= ihl + 14) {
+            extra = " sport=${u16(p, ihl)} dport=${u16(p, ihl + 2)}" +
+                " flags=0x${"%02x".format(p[ihl + 13].toInt() and 0xFF)}"
+        }
+        return "len=$n ver=4 ihl=$ihl proto=${p[9].toInt() and 0xFF} " +
+            "src=${ip(12)} dst=${ip(16)} totalLen=${u16(p, 2)}$extra hex=$hex"
     }
 
     // ---- IPv4/TCP parsing -------------------------------------------

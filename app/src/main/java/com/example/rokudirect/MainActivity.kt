@@ -514,13 +514,14 @@ class MainActivity : AppCompatActivity() {
             var result: String = ""
             try {
                 var waited = 0
-                while (!VoiceRouteVpnService.running && waited < 3000) {
+                while ((!VoiceRouteVpnService.running || !VoiceRouteVpnService.ready) && waited < 5000) {
                     Thread.sleep(150); waited += 150
                 }
-                if (!VoiceRouteVpnService.running) {
+                if (!VoiceRouteVpnService.running || !VoiceRouteVpnService.ready) {
                     result = "FAILED to start: " +
                         (VoiceRouteVpnService.lastError ?: "VPN did not start")
                 } else {
+                    Thread.sleep(300)
                     Socket().use { sock ->
                         sock.connect(
                             InetSocketAddress(VoiceRouteVpnService.VOICE_IP, 8060), 8000)
