@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * v3.40 TEST: VPN route for Roku TV voice search (TCP proxy
+ * v3.41 TEST: VPN route for Roku TV voice search (TCP proxy
  * proven in v3.39; UDP relay added in v3.40).
  *
  * v3.37 failed on Louis's hotspot (2026-12-21): probe socket was
@@ -44,6 +44,11 @@ class VoiceRouteVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.example.rokudirect.VOICE_ROUTE_START"
         const val ACTION_STOP = "com.example.rokudirect.VOICE_ROUTE_STOP"
+        const val ACTION_RESET_UDP = "com.example.rokudirect.VOICE_ROUTE_RESET_UDP"
+        @Volatile var udpUpstreamPort = 0
+        @Volatile var diagUdpNote: String = ""
+            private set
+        internal fun udpNote(s: String) { diagUdpNote = (diagUdpNote + " | " + s).takeLast(600) }
         const val EXTRA_TV_IP = "tv_ip"
         const val VOICE_IP = "172.29.243.225"
         @Volatile var running = false
@@ -78,13 +83,13 @@ class VoiceRouteVpnService : VpnService() {
                 " zeroReads=${diagZeroReads.get()}" +
                 " udp=${diagUdpOut.get()}/${diagUdpIn.get()}" +
                 (if (diagFirst.isNotEmpty()) " first=[$diagFirst]" else "") +
-                (if (diagNote.isNotEmpty()) " note=$diagNote" else "")
+                (if (diagNote.isNotEmpty()) " note=$diagNote" else "") + (if (diagUdpNote.isNotEmpty()) " udpNote=[$diagUdpNote]" else "")
 
         internal fun resetDiag() {
             diagPackets.set(0); diagSyn.set(0); diagSynAckSent.set(0)
             diagUpstreamTries.set(0); diagUpstreamOk.set(0)
             diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""; diagFirst = ""; diagZeroReads.set(0)
-            diagUdpOut.set(0); diagUdpIn.set(0); ready = false
+            diagUdpOut.set(0); diagUdpIn.set(0); diagUdpNote = ""; ready = false
         }
         internal fun note(s: String) { diagNote = s }
     }
@@ -120,6 +125,14 @@ class VoiceRouteVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopVpn(); stopSelf(); return START_NOT_STICKY }
+            ACTION_RESET_UDP -> {
+                synchronized(udpConns) {
+                    udpConns.values.forEach { try { it.close() } catch (_: Exception) {} }
+                    udpConns.clear()
+                }
+                udpNote("udp reset, upstreamPort=$udpUpstreamPort")
+                return START_NOT_STICKY
+            }
             else -> {
                 tvIp = intent?.getStringExtra(EXTRA_TV_IP).orEmpty()
                 if (!active) startVpn()
@@ -489,39 +502,32 @@ class VoiceRouteVpnService : VpnService() {
             sock.send(DatagramPacket(payload, payload.size))
             diagUdpOut.incrementAndGet()
         } catch (e: Exception) {
-            note("udp send: ${e.javaClass.simpleName} ${e.message}")
+            udpNote("udp send: ${e.javaClass.simpleName} ${e.message}")
         }
     }
 
     private fun openUdpUpstream(dstPort: Int): DatagramSocket? {
-        val net = networkForTv()
+        // Prefer tether-interface bind: network bind can force
+        // cellular and silently drop hotspot-client traffic.
         val local = localAddrForTv()
-        val attempts = mutableListOf<Pair<String, Pair<Network?, Inet4Address?>>>()
-        if (net != null) attempts.add("bound" to (net to null))
-        if (local != null) attempts.add("ifacebind" to (null to local))
-        attempts.add("protect" to (null to null))
-        for ((label, bind) in attempts) {
-            val sock = DatagramSocket()
+        val attempts = mutableListOf<Pair<String, Inet4Address?>>()
+        if (local != null) attempts.add("ifacebind" to local)
+        attempts.add("protect" to null)
+        for ((label, bindAddr) in attempts) {
             try {
-                protect(sock)
-                if (bind.first != null) bind.first!!.bindSocket(sock)
-                if (bind.second != null) {
-                    // Rebind to the tether interface address.
-                    sock.close()
-                    val bound = DatagramSocket(
-                        InetSocketAddress(bind.second, 0))
-                    protect(bound)
-                    bound.connect(InetSocketAddress(tvIp, dstPort))
-                    note("udp upstream ok via $label to $tvIp:$dstPort")
-                    return bound
+                val sock = DatagramSocket(null)
+                sock.reuseAddress = true
+                if (bindAddr != null) {
+                    sock.bind(InetSocketAddress(bindAddr, udpUpstreamPort))
+                } else if (udpUpstreamPort != 0) {
+                    sock.bind(InetSocketAddress(udpUpstreamPort))
                 }
+                protect(sock)
                 sock.connect(InetSocketAddress(tvIp, dstPort))
-                note("udp upstream ok via $label to $tvIp:$dstPort")
+                udpNote("upstream $label local=${sock.localSocketAddress} -> $tvIp:$dstPort")
                 return sock
             } catch (e: Exception) {
-                note("udp upstream $label failed: " +
-                    "${e.javaClass.simpleName} ${e.message}")
-                try { sock.close() } catch (_: Exception) {}
+                udpNote("upstream $label failed: ${e.javaClass.simpleName} ${e.message}")
             }
         }
         return null
@@ -541,7 +547,7 @@ class VoiceRouteVpnService : VpnService() {
                 diagUdpIn.incrementAndGet()
             }
         } catch (e: Exception) {
-            if (active) note("udp pump: ${e.javaClass.simpleName} ${e.message}")
+            udpNote("udp pump ended: ${e.javaClass.simpleName} ${e.message} (ICMP unreachable = no listener at tvIp:7700)")
         }
     }
 

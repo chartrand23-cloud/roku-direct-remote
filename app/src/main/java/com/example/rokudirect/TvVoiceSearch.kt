@@ -12,7 +12,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.random.Random
 
-// v3.40 TEST: TV voice search — the TV does the recognising.
+// v3.41 TEST: TV voice search — the TV does the recognising.
 //
 // How it works (protocol facts from Roam, msdrigg/roam, found
 // 2026-12-21; clean-room implementation, no Roam code copied):
@@ -90,8 +90,11 @@ class TvVoiceSearchSession(
     private val rxCounts = mutableMapOf<Int, Int>()
 
     private var socket: DatagramSocket? = null
+    @Volatile private var destIp: String = VoiceRouteVpnService.VOICE_IP
+    @Volatile private var strategy = "none"
     private val sendLock = Any()
     private var sequence = 0L
+    @Volatile private var lastPacketHex = ""
     private lateinit var mac: ByteArray
 
     // Microphone frames captured while the link is being set
@@ -213,7 +216,8 @@ class TvVoiceSearchSession(
                 if (nextSendAt > now) Thread.sleep(nextSendAt - now)
                 sendPacket(TYPE_AUDIO, frame)
                 framesSent++
-                nextSendAt = maxOf(nextSendAt + 20, System.currentTimeMillis())
+                nextSendAt += 20
+                if (nextSendAt < System.currentTimeMillis() - 100) nextSendAt = System.currentTimeMillis()
             }
             if (micOpen && !micStoppedByTv) {
                 // Final silence frame so the TV hears the end.
@@ -272,19 +276,52 @@ class TvVoiceSearchSession(
     // Signal-report probe with ack wait, then settle: a newly
     // seen remote gets report requests; answer them (in
     // receiveLoop) and wait for 150 ms of quiet, 1.5 s cap.
+    // v3.41: multi-strategy probe. v3.40 got no ack via relay
+    // (dst rewritten 172.29.243.225 -> tv LAN IP). TV may only
+    // accept dst=172... (Roam static route preserves dst), or
+    // reply only to sender port 7700, or need version first.
+    // Try each, log which acked.
     private fun probe(): Boolean {
-        var acked = false
-        for (attempt in 1..2) {
-            val seq = sendPacket(TYPE_SIGNAL, int32be(-40))
-            val deadline = System.currentTimeMillis() + 300
-            while (System.currentTimeMillis() < deadline) {
-                if (lastAckSeq == seq) { acked = true; break }
-                Thread.sleep(10)
+        val strategies = listOf(
+            Triple("A relay src7700 long", VoiceRouteVpnService.VOICE_IP, 7700),
+            Triple("B direct tvIp", tvIp, 0),
+            Triple("C relay version-first", VoiceRouteVpnService.VOICE_IP, 7700)
+        )
+        for ((name, dest, upstreamPort) in strategies) {
+            strategy = name; destIp = dest
+            VoiceRouteVpnService.udpUpstreamPort = upstreamPort
+            try {
+                context.startService(Intent(context,
+                    VoiceRouteVpnService::class.java).apply {
+                    action = VoiceRouteVpnService.ACTION_RESET_UDP
+                })
+            } catch (_: Exception) {}
+            Thread.sleep(150)
+            note("Probe strategy $name dest=$dest upstreamPort=$upstreamPort")
+            if (name.startsWith("C")) {
+                sendPacket(TYPE_VERSION, versionPayload())
+                Thread.sleep(300)
+                if (lastAckSeq > 0) { note("Acked by $name (version)"); return settle() }
             }
-            if (acked) break
-            note("Probe attempt $attempt: no ack in 300 ms.")
+            for (attempt in 1..4) {
+                val seq = sendPacket(TYPE_SIGNAL, int32be(-40))
+                if (attempt == 1) note("Probe packet hex: " + lastPacketHex)
+                val deadline = System.currentTimeMillis() + 500
+                while (System.currentTimeMillis() < deadline) {
+                    if (lastAckSeq == seq) {
+                        note("ACK via strategy $name attempt $attempt")
+                        return settle()
+                    }
+                    Thread.sleep(10)
+                }
+                note("Strategy $name attempt $attempt: no ack in 500 ms.")
+                if (stopRequested) return false
+            }
         }
-        if (!acked) return false
+        return false
+    }
+
+    private fun settle(): Boolean {
         val cap = System.currentTimeMillis() + 1500
         while (System.currentTimeMillis() < cap) {
             if (System.currentTimeMillis() - lastRxAt >= 150) break
@@ -305,7 +342,8 @@ class TvVoiceSearchSession(
             }
             if (pkt.length < 18) continue
             val src = pkt.address?.hostAddress
-            if (src != VoiceRouteVpnService.VOICE_IP && src != tvIp) continue
+            if (src != VoiceRouteVpnService.VOICE_IP && src != tvIp) { note("Rx from unexpected $src:${pkt.port} len=${pkt.length}"); continue }
+            note("Rx from $src:${pkt.port} type=0x%04x".format(u16(buf, 8)))
             val type = u16(buf, 8)
             val seq = u32(buf, 10)
             val payload = buf.copyOfRange(18, pkt.length)
@@ -379,8 +417,10 @@ class TvVoiceSearchSession(
             put32(p, 10, seq)
             // bytes 14..17 zero: from remote, clear audio.
             payload.copyInto(p, 18)
+            lastPacketHex = p.joinToString(" ") {
+                "%02x".format(it.toInt() and 0xFF) }
             sock.send(DatagramPacket(p, p.size,
-                InetSocketAddress(VoiceRouteVpnService.VOICE_IP, VOICE_PORT)))
+                InetSocketAddress(destIp, VOICE_PORT)))
             return seq
         }
     }
