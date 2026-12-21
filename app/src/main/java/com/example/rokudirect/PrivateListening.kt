@@ -456,6 +456,10 @@ internal class EcpWebSocket(private val host: String, private val port: Int = 80
         sendFrame(0x1, text.toByteArray(Charsets.UTF_8))
     }
 
+    // v3.44: binary WS frame (opcode 0x2) for ecp-2 mic probe.
+    fun sendBinary(data: ByteArray) { sendFrame(0x2, data) }
+
+
     // v3.13: WebSocket ping (RFC 6455 opcode 0x9, empty payload).
     // The TV answers with a pong (handled in readLoop). Sent
     // every 10 s while listening — if the TV has a WS idle

@@ -8,7 +8,7 @@ import android.util.Base64
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 
-// v3.43 TEST (v3.42 streamed 0 frames: fixed drains
+// v3.44 TEST (v3.42 streamed 0 frames: fixed drains
 // delayed streaming ~5.1s and release set stopRequested
 // before the loop ran; now drains exit on reply and the
 // queue drains after release): TV voice search via ecp-2 WebSocket (LAN IP).
@@ -144,7 +144,7 @@ class EcpVoiceSearchSession(
             if (auth.none { json(it, "response") == "authenticate" && json(it, "status") == "200" }) {
                 note("auth not confirmed 200 — continuing anyway")
             } else note("auth OK (has-microphone=true)")
-            note("caps query skipped (404 in v3.42, saves hold time)")
+            note("v3.44 candidate-name discovery probe")
             // Hold Search over ecp-2.
             sock.sendText("{\"request\":\"key-down\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
             note("sent key-down Search")
@@ -155,44 +155,75 @@ class EcpVoiceSearchSession(
                 sock.sendText("{\"request\":\"key-press\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
                 drain(sock, 600, "keypress")
             }
-            // Stream buffered+live PCM as base64 JSON, 20ms pacing.
-            // v3.43: keep going after release until queue empty —
-            // setup may outlast the hold (v3.42 sent 0 frames).
-            var frames = 0; var bytes = 0L; var variant = 0
-            val variants = listOf(
-                "microphone-audio" to "param-audio-data",
-                "microphone-audio" to "param-data",
-                "audio-data" to "param-audio-data")
-            note("stream start: queued=$queuedFrames queueNow=${audioQueue.size} " +
-                "holdMs=${if (stopAtMs > 0) stopAtMs - sessionStartMs else -1} " +
-                "setupMs=${System.currentTimeMillis() - sessionStartMs} stop=$stopRequested")
-            val start = System.currentTimeMillis(); var nextAt = start
-            while ((!stopRequested || audioQueue.isNotEmpty()) &&
-                   System.currentTimeMillis() - start < MAX_MS) {
-                val frame = audioQueue.poll()
-                if (frame == null) { Thread.sleep(5); continue }
-                val b64 = Base64.encodeToString(frame, Base64.NO_WRAP)
-                val (req, param) = variants[variant]
-                sock.sendText("{\"request\":\"$req\",\"request-id\":\"${++reqId}\"," +
-                    "\"$param\":\"$b64\",\"param-sample-rate\":\"16000\"}")
-                frames++; bytes += frame.size
-                var m = sock.pollMessage(0)
-                while (m != null) {
-                    note("stream RX: ${m.take(220)}")
-                    val st = json(m, "status")
-                    if (st != null && st != "200" && variant < variants.size - 1) {
-                        variant++; note("audio msg rejected ($st); switching to ${variants[variant]}")
-                    }
-                    m = sock.pollMessage(0)
+            // v3.44 discovery probe: v3.43 got 404 for
+            // microphone-audio and audio-data. Try candidate
+            // request names, one frame each, log status each.
+            note("probe start: queued=$queuedFrames setupMs=${System.currentTimeMillis() - sessionStartMs}")
+            val frame = audioQueue.poll() ?: ByteArray(FRAME_BYTES)
+            val b64 = Base64.encodeToString(frame, Base64.NO_WRAP)
+            val candidates = listOf(
+                "microphone-data", "mic-audio", "mic-data",
+                "send-audio", "audio", "voice-audio", "voice-data",
+                "speech-audio", "start-microphone", "microphone-start",
+                "open-microphone", "request-microphone", "ecs-microphone",
+                "private-listening-audio", "set-audio-input",
+                "set-microphone", "microphone", "voice-search",
+                "send-microphone-audio", "audio-input", "input-audio",
+                "stream-audio", "record-audio", "microphone-stream")
+            var hit: String? = null
+            for (name in candidates) {
+                val id = ++reqId
+                sock.sendText("{\"request\":\"$name\",\"request-id\":\"$id\"," +
+                    "\"param-audio-data\":\"$b64\",\"param-data\":\"$b64\"," +
+                    "\"content-data\":\"$b64\",\"param-sample-rate\":\"16000\"," +
+                    "\"param-audio-sample-rate\":\"16000\",\"param-format\":\"pcm\"," +
+                    "\"param-state\":\"start\",\"param-enabled\":\"true\"," +
+                    "\"param-port\":\"6970\"}")
+                var status = "no-reply"
+                val until = System.currentTimeMillis() + 250
+                while (System.currentTimeMillis() < until) {
+                    val m = sock.pollMessage(until - System.currentTimeMillis()) ?: break
+                    if (json(m, "response-id") == id.toString()) {
+                        status = (json(m, "status") ?: "?") + " " + (json(m, "status-msg") ?: "")
+                        break
+                    } else note("probe RX(other): ${m.take(180)}")
                 }
-                nextAt += 20
-                val wait = nextAt - System.currentTimeMillis()
-                if (wait > 0) Thread.sleep(wait)
-                else if (wait < -200) nextAt = System.currentTimeMillis()
+                note("CANDIDATE $name -> $status")
+                if (status.startsWith("200")) { hit = name; break }
             }
-            note("streamed $frames frames (${bytes}B PCM, peak $peak, " +
-                "queued=$queuedFrames left=${audioQueue.size} variant=$variant " +
-                "holdMs=${if (stopAtMs > 0) stopAtMs - sessionStartMs else -1})")
+            if (hit == null) {
+                // Notify-style (no request-id expected) + binary frame.
+                sock.sendText("{\"notify\":\"microphone-audio\"," +
+                    "\"param-audio-data\":\"$b64\",\"param-sample-rate\":\"16000\"}")
+                note("CANDIDATE notify:microphone-audio -> sent")
+                drain(sock, 400, "notify-probe")
+                try {
+                    sock.sendBinary(frame)
+                    note("CANDIDATE binary-ws-pcm -> sent ${frame.size}B")
+                } catch (e: Exception) { note("binary send failed: ${e.message}") }
+                drain(sock, 600, "binary-probe")
+            } else {
+                note("HIT $hit — streaming queued audio with it")
+                var frames = 0
+                val t0 = System.currentTimeMillis(); var nextAt = t0
+                while ((!stopRequested || audioQueue.isNotEmpty()) &&
+                       System.currentTimeMillis() - t0 < 8000) {
+                    val f = audioQueue.poll()
+                    if (f == null) { Thread.sleep(5); continue }
+                    val fb = Base64.encodeToString(f, Base64.NO_WRAP)
+                    sock.sendText("{\"request\":\"$hit\",\"request-id\":\"${++reqId}\"," +
+                        "\"param-audio-data\":\"$fb\",\"param-data\":\"$fb\"," +
+                        "\"content-data\":\"$fb\",\"param-sample-rate\":\"16000\"}")
+                    frames++
+                    var m = sock.pollMessage(0)
+                    while (m != null) { note("hit RX: ${m.take(180)}"); m = sock.pollMessage(0) }
+                    nextAt += 20
+                    val wait = nextAt - System.currentTimeMillis()
+                    if (wait > 0) Thread.sleep(wait) else if (wait < -200) nextAt = System.currentTimeMillis()
+                }
+                note("hit streamed $frames frames peak=$peak")
+            }
+            drain(sock, 500, "pre-keyup")
             sock.sendText("{\"request\":\"key-up\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
             note("sent key-up Search")
             drain(sock, 2500, "keyup")
