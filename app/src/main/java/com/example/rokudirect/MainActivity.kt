@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
 
     // v3.40 TEST: running TV voice-search session, if any.
     private var tvVoiceSession: TvVoiceSearchSession? = null
+    private var ecpVoiceSession: EcpVoiceSearchSession? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -272,6 +273,16 @@ class MainActivity : AppCompatActivity() {
                     tvVoiceSession?.requestStop()
                     true
                 }
+                else -> false
+            }
+        }
+
+        val ecpVoiceButton = findViewById<Button>(R.id.ecpVoiceSearchButton)
+        ecpVoiceButton.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> { v.isPressed = true; startEcpVoiceSearch(); true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false; ecpVoiceSession?.requestStop(); true }
                 else -> false
             }
         }
@@ -574,6 +585,25 @@ class MainActivity : AppCompatActivity() {
         )
         tvVoiceSession = session
         session.start()
+    }
+
+    private fun startEcpVoiceSearch() {
+        if (ecpVoiceSession?.running == true) return
+        val ip = prefs().getString("tv_ip", null)
+        if (ip.isNullOrBlank()) { toast("No TV saved yet — find your TV first."); return }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 102)
+            toast("Allow microphone access, then hold the button again."); return
+        }
+        val session = EcpVoiceSearchSession(ip,
+            onStatus = { msg -> runOnUiThread { setStatus(msg) } },
+            onDone = { report -> runOnUiThread {
+                setStatus("TV voice search ecp-2 finished.\n$report")
+                AlertDialog.Builder(this).setTitle("TV voice search ecp-2 (test)")
+                    .setMessage(report).setPositiveButton("OK", null).show()
+            } })
+        ecpVoiceSession = session; session.start()
     }
 
     private fun runVoiceRouteProbe() {
