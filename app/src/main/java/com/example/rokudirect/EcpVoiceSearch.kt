@@ -8,7 +8,10 @@ import android.util.Base64
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 
-// v3.42 TEST: TV voice search via ecp-2 WebSocket (LAN IP).
+// v3.43 TEST (v3.42 streamed 0 frames: fixed drains
+// delayed streaming ~5.1s and release set stopRequested
+// before the loop ran; now drains exit on reply and the
+// queue drains after release): TV voice search via ecp-2 WebSocket (LAN IP).
 //
 // Why: v3.41 UDP 7700 voice-remote probe got no ack in any
 // strategy — TV likely only accepts dst 172.29.243.225
@@ -47,13 +50,17 @@ class EcpVoiceSearchSession(
     @Volatile private var stopRequested = false
     @Volatile private var capturing = false
     @Volatile private var peak = 0
+    @Volatile private var queuedFrames = 0
+    @Volatile private var sessionStartMs = 0L
+    @Volatile private var stopAtMs = 0L
     private val log = StringBuilder()
     private val audioQueue = ConcurrentLinkedQueue<ByteArray>()
     private var reqId = 0
     private fun note(s: String) { synchronized(log) { log.append(s).append('\n') }; onStatus(s) }
-    fun start() { if (running) return; running = true
+    fun start() { if (running) return; running = true; sessionStartMs = System.currentTimeMillis()
         Thread({ run() }, "ecp-voice").apply { isDaemon = true; start() } }
-    fun requestStop() { stopRequested = true }
+    fun requestStop() { if (!stopRequested) stopAtMs = System.currentTimeMillis()
+        stopRequested = true; capturing = false }
 
     private fun json(msg: String, key: String): String? {
         val k = "\"$key\""; val i = msg.indexOf(k); if (i < 0) return null
@@ -67,6 +74,16 @@ class EcpVoiceSearchSession(
         while (System.currentTimeMillis() < end) {
             val m = ws.pollMessage(minOf(200, end - System.currentTimeMillis())) ?: continue
             out.add(m); note("$label RX: ${m.take(220)}")
+        }; return out
+    }
+
+    private fun drainUntil(ws: EcpWebSocket, ms: Long, label: String,
+                           done: (String) -> Boolean): List<String> {
+        val out = mutableListOf<String>(); val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) {
+            val m = ws.pollMessage(minOf(150, end - System.currentTimeMillis())) ?: continue
+            out.add(m); note("$label RX: ${m.take(220)}")
+            if (done(m)) break
         }; return out
     }
 
@@ -92,7 +109,7 @@ class EcpVoiceSearchSession(
                     val v = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF))
                     val a = kotlin.math.abs(v); if (a > peak) peak = a
                 }
-                if (audioQueue.size < 750) audioQueue.offer(buf.copyOf())
+                if (audioQueue.size < 750) { audioQueue.offer(buf.copyOf()); queuedFrames++ }
             }
         }
         try { rec.stop() } catch (e: Exception) {}
@@ -123,40 +140,59 @@ class EcpVoiceSearchSession(
                 "\"param-response\":\"$resp\",\"param-has-microphone\":\"true\"," +
                 "\"param-microphone-sample-rates\":\"16000\"," +
                 "\"param-client-friendly-name\":\"Roku Direct Remote\"}")
-            val auth = drain(sock, 3000, "auth")
+            val auth = drainUntil(sock, 3000, "auth") { json(it, "response") == "authenticate" }
             if (auth.none { json(it, "response") == "authenticate" && json(it, "status") == "200" }) {
                 note("auth not confirmed 200 — continuing anyway")
             } else note("auth OK (has-microphone=true)")
-            sock.sendText("{\"request\":\"query-device-capabilities\",\"request-id\":\"${++reqId}\"}")
-            drain(sock, 1200, "caps")
+            note("caps query skipped (404 in v3.42, saves hold time)")
             // Hold Search over ecp-2.
             sock.sendText("{\"request\":\"key-down\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
             note("sent key-down Search")
-            val kd = drain(sock, 900, "keydown")
+            val kd = drainUntil(sock, 900, "keydown") { json(it, "response") == "key-down" }
+            drain(sock, 350, "post-keydown") // mic-request notify, if any
             if (kd.any { (json(it, "status") ?: "200") != "200" }) {
                 note("key-down rejected; trying key-press Search")
                 sock.sendText("{\"request\":\"key-press\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
                 drain(sock, 600, "keypress")
             }
             // Stream buffered+live PCM as base64 JSON, 20ms pacing.
-            var frames = 0; var bytes = 0L
+            // v3.43: keep going after release until queue empty —
+            // setup may outlast the hold (v3.42 sent 0 frames).
+            var frames = 0; var bytes = 0L; var variant = 0
+            val variants = listOf(
+                "microphone-audio" to "param-audio-data",
+                "microphone-audio" to "param-data",
+                "audio-data" to "param-audio-data")
+            note("stream start: queued=$queuedFrames queueNow=${audioQueue.size} " +
+                "holdMs=${if (stopAtMs > 0) stopAtMs - sessionStartMs else -1} " +
+                "setupMs=${System.currentTimeMillis() - sessionStartMs} stop=$stopRequested")
             val start = System.currentTimeMillis(); var nextAt = start
-            while (!stopRequested && System.currentTimeMillis() - start < MAX_MS) {
+            while ((!stopRequested || audioQueue.isNotEmpty()) &&
+                   System.currentTimeMillis() - start < MAX_MS) {
                 val frame = audioQueue.poll()
                 if (frame == null) { Thread.sleep(5); continue }
                 val b64 = Base64.encodeToString(frame, Base64.NO_WRAP)
-                sock.sendText("{\"request\":\"microphone-audio\",\"request-id\":\"${++reqId}\"," +
-                    "\"param-audio-data\":\"$b64\",\"param-sample-rate\":\"16000\"}")
+                val (req, param) = variants[variant]
+                sock.sendText("{\"request\":\"$req\",\"request-id\":\"${++reqId}\"," +
+                    "\"$param\":\"$b64\",\"param-sample-rate\":\"16000\"}")
                 frames++; bytes += frame.size
-                // drain any TV replies without blocking pacing much
                 var m = sock.pollMessage(0)
-                while (m != null) { note("stream RX: ${m.take(220)}"); m = sock.pollMessage(0) }
+                while (m != null) {
+                    note("stream RX: ${m.take(220)}")
+                    val st = json(m, "status")
+                    if (st != null && st != "200" && variant < variants.size - 1) {
+                        variant++; note("audio msg rejected ($st); switching to ${variants[variant]}")
+                    }
+                    m = sock.pollMessage(0)
+                }
                 nextAt += 20
                 val wait = nextAt - System.currentTimeMillis()
                 if (wait > 0) Thread.sleep(wait)
-                else if (wait < -200) nextAt = System.currentTimeMillis() // resync, no burst
+                else if (wait < -200) nextAt = System.currentTimeMillis()
             }
-            note("streamed $frames frames (${bytes}B PCM, peak $peak)")
+            note("streamed $frames frames (${bytes}B PCM, peak $peak, " +
+                "queued=$queuedFrames left=${audioQueue.size} variant=$variant " +
+                "holdMs=${if (stopAtMs > 0) stopAtMs - sessionStartMs else -1})")
             sock.sendText("{\"request\":\"key-up\",\"request-id\":\"${++reqId}\",\"param-key\":\"Search\"}")
             note("sent key-up Search")
             drain(sock, 2500, "keyup")
