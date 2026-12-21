@@ -620,16 +620,16 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.38 test"
+            android:text="Direct Remote for Roku TV  •  v3.39 test"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
-        <!-- v3.38 TEST: VPN-route probe for TV voice search. -->
+        <!-- v3.39 TEST: VPN-route probe for TV voice search. -->
         <Button android:id="@+id/voiceRouteTestButton"
             android:layout_width="match_parent" android:layout_height="52dp"
             android:layout_marginTop="10dp"
             android:background="@drawable/btn_sunset_ghost"
-            android:text="Voice route test (v3.38 test)"
+            android:text="Voice route test (v3.39 test)"
             android:textAllCaps="false"
             android:textColor="@color/text_primary" android:textSize="15sp" />
 
