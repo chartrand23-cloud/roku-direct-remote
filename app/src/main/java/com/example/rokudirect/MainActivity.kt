@@ -13,6 +13,7 @@ import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.CancellationSignal
@@ -48,6 +49,8 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
@@ -187,6 +190,13 @@ class MainActivity : AppCompatActivity() {
             toast("Added $added file(s).")
         }
 
+    // v3.37 TEST: VPN permission for the voice-route probe.
+    private val vpnPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            if (r.resultCode == RESULT_OK) runVoiceRouteProbe()
+            else toast("VPN permission declined — voice route test cancelled.")
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -234,6 +244,9 @@ class MainActivity : AppCompatActivity() {
         bindKey(R.id.captionsButton, "ClosedCaption")
         findViewById<Button>(R.id.sleepTimerButton)
             .setOnClickListener { showSleepTimerDialog() }
+        // v3.37 TEST: voice-route (VPN) probe.
+        findViewById<Button>(R.id.voiceRouteTestButton)
+            .setOnClickListener { startVoiceRouteTest() }
 
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
@@ -472,6 +485,82 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Sleep timer (v3.36) ------------------------------------
+
+    // ---- v3.37 TEST: VPN voice-route probe -------------------------
+    // Claims only 172.29.243.225/32 via VpnService, forwards it to
+    // the saved TV address, then asks that address for
+    // /query/device-info. Success = the TV answered on its Wi-Fi
+    // Direct address, which is what TV voice search needs.
+    private fun startVoiceRouteTest() {
+        val ip = prefs().getString("tv_ip", null)
+        if (ip.isNullOrBlank()) {
+            toast("No TV saved yet — find your TV first, then test.")
+            return
+        }
+        val prepare = VpnService.prepare(this)
+        if (prepare != null) vpnPermissionLauncher.launch(prepare)
+        else runVoiceRouteProbe()
+    }
+
+    private fun runVoiceRouteProbe() {
+        val ip = prefs().getString("tv_ip", null) ?: return
+        setStatus("Voice route test: starting VPN route to TV $ip …")
+        val start = Intent(this, VoiceRouteVpnService::class.java).apply {
+            action = VoiceRouteVpnService.ACTION_START
+            putExtra(VoiceRouteVpnService.EXTRA_TV_IP, ip)
+        }
+        startService(start)
+        executor.execute {
+            var result: String
+            try {
+                Thread.sleep(900)
+                if (!VoiceRouteVpnService.running) {
+                    result = "FAILED to start: " +
+                        (VoiceRouteVpnService.lastError ?: "VPN did not start")
+                } else {
+                    Socket().use { sock ->
+                        sock.connect(
+                            InetSocketAddress(VoiceRouteVpnService.VOICE_IP, 8060), 6000)
+                        sock.soTimeout = 6000
+                        sock.getOutputStream().write(
+                            ("GET /query/device-info HTTP/1.0\r\n" +
+                                "Host: ${VoiceRouteVpnService.VOICE_IP}\r\n\r\n")
+                                .toByteArray())
+                        sock.getOutputStream().flush()
+                        val body = sock.getInputStream().readBytes()
+                            .toString(Charsets.UTF_8)
+                        val name = Regex("<friendly-device-name>([^<]+)")
+                            .find(body)?.groupValues?.get(1)
+                        result = if (body.contains("device-info") || name != null)
+                            "SUCCESS — TV answered on " +
+                                "${VoiceRouteVpnService.VOICE_IP}" +
+                                (if (name != null) " ($name)" else "") +
+                                ". The VPN route works; TV voice " +
+                                "search is possible next."
+                        else "Connected, but unexpected reply: " +
+                            body.take(160)
+                    }
+                }
+            } catch (e: Exception) {
+                result = "FAILED — ${VoiceRouteVpnService.VOICE_IP} did " +
+                    "not answer (${e.javaClass.simpleName}: ${e.message}). " +
+                    (VoiceRouteVpnService.lastError ?: "")
+            } finally {
+                val stop = Intent(this, VoiceRouteVpnService::class.java).apply {
+                    action = VoiceRouteVpnService.ACTION_STOP
+                }
+                startService(stop)
+            }
+            runOnUiThread {
+                setStatus("Voice route test: $result")
+                AlertDialog.Builder(this)
+                    .setTitle("Voice route test")
+                    .setMessage(result)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+    }
 
     private fun showSleepTimerDialog() {
         val left = SleepTimerService.minutesLeft(this)
