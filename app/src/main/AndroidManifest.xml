@@ -97,19 +97,6 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- v3.37 TEST: VPN-route probe. Claims only
-             172.29.243.225/32 and forwards it to the TV.
-             BIND_VPN_SERVICE + VpnService intent-filter are
-             required by Android. -->
-        <service
-            android:name=".VoiceRouteVpnService"
-            android:exported="true"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
-
         <!-- v3.33: Quick Settings tile — a Direct Remote button
              in the pull-down shade that opens the app. -->
         <service
