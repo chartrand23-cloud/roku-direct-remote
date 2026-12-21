@@ -12,13 +12,16 @@ import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * v3.39 TEST ONLY: VPN-route probe for Roku voice search.
+ * v3.40 TEST: VPN route for Roku TV voice search (TCP proxy
+ * proven in v3.39; UDP relay added in v3.40).
  *
  * v3.37 failed on Louis's hotspot (2026-12-21): probe socket was
  * captured by the TUN (source 10.99.0.2) but connect timed out.
@@ -63,6 +66,8 @@ class VoiceRouteVpnService : VpnService() {
         @Volatile var ready = false
             private set
         val diagZeroReads = AtomicInteger(0)
+        val diagUdpOut = AtomicInteger(0)
+        val diagUdpIn = AtomicInteger(0)
 
         fun diag(): String =
             "diag: packets=${diagPackets.get()} syn=${diagSyn.get()} " +
@@ -71,13 +76,15 @@ class VoiceRouteVpnService : VpnService() {
                 "tunWrites=${diagTunWrites.get()} " +
                 "payload=${diagPayloadBytes.get()}B" +
                 " zeroReads=${diagZeroReads.get()}" +
+                " udp=${diagUdpOut.get()}/${diagUdpIn.get()}" +
                 (if (diagFirst.isNotEmpty()) " first=[$diagFirst]" else "") +
                 (if (diagNote.isNotEmpty()) " note=$diagNote" else "")
 
         internal fun resetDiag() {
             diagPackets.set(0); diagSyn.set(0); diagSynAckSent.set(0)
             diagUpstreamTries.set(0); diagUpstreamOk.set(0)
-            diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""; diagFirst = ""; diagZeroReads.set(0); ready = false
+            diagTunWrites.set(0); diagPayloadBytes.set(0); diagNote = ""; diagFirst = ""; diagZeroReads.set(0)
+            diagUdpOut.set(0); diagUdpIn.set(0); ready = false
         }
         internal fun note(s: String) { diagNote = s }
     }
@@ -89,6 +96,11 @@ class VoiceRouteVpnService : VpnService() {
     private var tvIp: String = ""
     private val pool = Executors.newCachedThreadPool()
     private val conns = mutableMapOf<Int, Conn>()
+    // v3.40: UDP relay sockets keyed by client source port, in
+    // case the voice protocol (or anything else on the voice
+    // address) speaks UDP. Each relays to tvIp:<dst port> and
+    // synthesizes replies from VOICE_IP.
+    private val udpConns = mutableMapOf<Int, DatagramSocket>()
 
     private inner class Conn(
         val clientPort: Int,
@@ -147,6 +159,10 @@ class VoiceRouteVpnService : VpnService() {
         synchronized(conns) {
             conns.values.forEach { try { it.upstream.close() } catch (_: Exception) {} }
             conns.clear()
+        }
+        synchronized(udpConns) {
+            udpConns.values.forEach { try { it.close() } catch (_: Exception) {} }
+            udpConns.clear()
         }
         try { tun?.close() } catch (_: Exception) {}
         tun = null; tunOut = null
@@ -209,9 +225,11 @@ class VoiceRouteVpnService : VpnService() {
     // ---- IPv4/TCP parsing -------------------------------------------
 
     private fun handlePacket(p: ByteArray) {
-        if (p.size < 40) { note("short packet ${p.size}"); return }
+        if (p.size < 28) { note("short packet ${p.size}"); return }
         if ((p[0].toInt() shr 4) != 4) { note("not ipv4"); return }
         val ihl = (p[0].toInt() and 0x0F) * 4
+        if (p[9].toInt() == 17) { handleUdp(p, ihl); return }
+        if (p.size < 40) { note("short tcp packet ${p.size}"); return }
         if (p[9].toInt() != 6) { note("not tcp proto=${p[9]}"); return }
         val srcIp = p.copyOfRange(12, 16)
         val dstIp = p.copyOfRange(16, 20)
@@ -433,6 +451,137 @@ class VoiceRouteVpnService : VpnService() {
             conn.finSent = true
             sendTcp(conn, 0x11, ByteArray(0), conn.serverSeq) // FIN+ACK
             conn.serverSeq += 1
+        }
+    }
+
+
+    // ---- IPv4/UDP relay (v3.40) -------------------------------------
+    // Same idea as the TCP proxy: a datagram addressed to
+    // VOICE_IP:<port> is relayed to tvIp:<port> over a protected
+    // (and, where possible, tether-subnet-bound) DatagramSocket;
+    // replies are wrapped in synthesized IPv4/UDP packets from
+    // VOICE_IP so the client sees them coming from the voice
+    // address. Checksums are computed properly (UDP checksum is
+    // optional in IPv4, but some stacks drop zero-checksum
+    // replies, so we always fill it in).
+    private fun handleUdp(p: ByteArray, ihl: Int) {
+        val srcIp = p.copyOfRange(12, 16)
+        val dstIp = p.copyOfRange(16, 20)
+        if (!dstIp.contentEquals(ipBytes(VOICE_IP))) {
+            note("udp wrong dst")
+            return
+        }
+        if (p.size < ihl + 8) { note("short udp packet"); return }
+        val srcPort = u16(p, ihl)
+        val dstPort = u16(p, ihl + 2)
+        val udpLen = u16(p, ihl + 4)
+        val payloadLen = maxOf(0, minOf(udpLen - 8, p.size - ihl - 8))
+        val payload = p.copyOfRange(ihl + 8, ihl + 8 + payloadLen)
+        val sock = synchronized(udpConns) {
+            udpConns[srcPort] ?: run {
+                val created = openUdpUpstream(dstPort) ?: return
+                udpConns[srcPort] = created
+                pool.execute { pumpUdp(created, srcIp, srcPort, dstPort) }
+                created
+            }
+        }
+        try {
+            sock.send(DatagramPacket(payload, payload.size))
+            diagUdpOut.incrementAndGet()
+        } catch (e: Exception) {
+            note("udp send: ${e.javaClass.simpleName} ${e.message}")
+        }
+    }
+
+    private fun openUdpUpstream(dstPort: Int): DatagramSocket? {
+        val net = networkForTv()
+        val local = localAddrForTv()
+        val attempts = mutableListOf<Pair<String, Pair<Network?, Inet4Address?>>>()
+        if (net != null) attempts.add("bound" to (net to null))
+        if (local != null) attempts.add("ifacebind" to (null to local))
+        attempts.add("protect" to (null to null))
+        for ((label, bind) in attempts) {
+            val sock = DatagramSocket()
+            try {
+                protect(sock)
+                if (bind.first != null) bind.first!!.bindSocket(sock)
+                if (bind.second != null) {
+                    // Rebind to the tether interface address.
+                    sock.close()
+                    val bound = DatagramSocket(
+                        InetSocketAddress(bind.second, 0))
+                    protect(bound)
+                    bound.connect(InetSocketAddress(tvIp, dstPort))
+                    note("udp upstream ok via $label to $tvIp:$dstPort")
+                    return bound
+                }
+                sock.connect(InetSocketAddress(tvIp, dstPort))
+                note("udp upstream ok via $label to $tvIp:$dstPort")
+                return sock
+            } catch (e: Exception) {
+                note("udp upstream $label failed: " +
+                    "${e.javaClass.simpleName} ${e.message}")
+                try { sock.close() } catch (_: Exception) {}
+            }
+        }
+        return null
+    }
+
+    private fun pumpUdp(
+        sock: DatagramSocket, clientIp: ByteArray,
+        clientPort: Int, serverPort: Int
+    ) {
+        val buf = ByteArray(65535)
+        try {
+            while (active && !sock.isClosed) {
+                val pkt = DatagramPacket(buf, buf.size)
+                sock.receive(pkt)
+                val payload = buf.copyOf(pkt.length)
+                sendUdp(clientIp, clientPort, serverPort, payload)
+                diagUdpIn.incrementAndGet()
+            }
+        } catch (e: Exception) {
+            if (active) note("udp pump: ${e.javaClass.simpleName} ${e.message}")
+        }
+    }
+
+    private fun sendUdp(
+        clientIp: ByteArray, clientPort: Int,
+        serverPort: Int, payload: ByteArray
+    ) {
+        val udpLen = 8 + payload.size
+        val total = 20 + udpLen
+        val p = ByteArray(total)
+        p[0] = 0x45
+        put16(p, 2, total)
+        put16(p, 4, Random.nextInt(65536))
+        p[6] = 0x40 // don't fragment
+        p[8] = 64   // TTL
+        p[9] = 17   // UDP
+        ipBytes(VOICE_IP).copyInto(p, 12)
+        clientIp.copyInto(p, 16)
+        put16(p, 10, checksum(p, 0, 20))
+        val u = 20
+        put16(p, u, serverPort)
+        put16(p, u + 2, clientPort)
+        put16(p, u + 4, udpLen)
+        payload.copyInto(p, u + 8)
+        val pseudo = ByteArray(12 + udpLen)
+        ipBytes(VOICE_IP).copyInto(pseudo, 0)
+        clientIp.copyInto(pseudo, 4)
+        pseudo[9] = 17
+        put16(pseudo, 10, udpLen)
+        p.copyInto(pseudo, 12, u, total)
+        var csum = checksum(pseudo, 0, pseudo.size)
+        if (csum == 0) csum = 0xFFFF // 0 means "no checksum" in UDP
+        put16(p, u + 6, csum)
+        synchronized(writeLock) {
+            try {
+                tunOut?.write(p); tunOut?.flush()
+                diagTunWrites.incrementAndGet()
+            } catch (e: Exception) {
+                note("tun udp write: ${e.javaClass.simpleName} ${e.message}")
+            }
         }
     }
 

@@ -191,11 +191,19 @@ class MainActivity : AppCompatActivity() {
         }
 
     // v3.38 TEST: VPN permission for the voice-route probe.
+    // v3.40: the same permission flow also serves TV voice
+    // search; pendingVpnAction says which one asked.
+    private var pendingVpnAction: String = "probe"
     private val vpnPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-            if (r.resultCode == RESULT_OK) runVoiceRouteProbe()
-            else toast("VPN permission declined — voice route test cancelled.")
+            if (r.resultCode == RESULT_OK) {
+                if (pendingVpnAction == "voice") startTvVoiceSearch()
+                else runVoiceRouteProbe()
+            } else toast("VPN permission declined — voice test cancelled.")
         }
+
+    // v3.40 TEST: running TV voice-search session, if any.
+    private var tvVoiceSession: TvVoiceSearchSession? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -247,6 +255,26 @@ class MainActivity : AppCompatActivity() {
         // v3.38 TEST: voice-route (VPN) probe.
         findViewById<Button>(R.id.voiceRouteTestButton)
             .setOnClickListener { startVoiceRouteTest() }
+
+        // v3.40 TEST: TV voice search — press and hold, speak,
+        // release. The TV does the recognising (see
+        // TvVoiceSearch.kt). Existing voice button untouched.
+        val tvVoiceButton = findViewById<Button>(R.id.tvVoiceSearchButton)
+        tvVoiceButton.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    startTvVoiceSearch()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    tvVoiceSession?.requestStop()
+                    true
+                }
+                else -> false
+            }
+        }
 
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
@@ -498,8 +526,54 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val prepare = VpnService.prepare(this)
-        if (prepare != null) vpnPermissionLauncher.launch(prepare)
-        else runVoiceRouteProbe()
+        if (prepare != null) {
+            pendingVpnAction = "probe"
+            vpnPermissionLauncher.launch(prepare)
+        } else runVoiceRouteProbe()
+    }
+
+    // ---- v3.40 TEST: TV voice search -------------------------------
+    // Press-and-hold button: VPN route up, Wi-Fi-remote
+    // protocol on UDP 7700, Search held, mic streamed to the
+    // TV, Search released on button-up. See TvVoiceSearch.kt.
+    private fun startTvVoiceSearch() {
+        if (tvVoiceSession?.running == true) return
+        val ip = prefs().getString("tv_ip", null)
+        if (ip.isNullOrBlank()) {
+            toast("No TV saved yet — find your TV first, then hold to talk.")
+            return
+        }
+        if (ContextCompat.checkSelfPermission(
+                this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.RECORD_AUDIO), 102)
+            toast("Allow microphone access, then hold the button again.")
+            return
+        }
+        val prepare = VpnService.prepare(this)
+        if (prepare != null) {
+            pendingVpnAction = "voice"
+            vpnPermissionLauncher.launch(prepare)
+            toast("Allow the voice route, then hold the button and speak.")
+            return
+        }
+        val session = TvVoiceSearchSession(
+            this, ip,
+            onStatus = { msg -> runOnUiThread { setStatus(msg) } },
+            onDone = { report ->
+                runOnUiThread {
+                    setStatus("TV voice search finished.\n$report")
+                    AlertDialog.Builder(this)
+                        .setTitle("TV voice search (test)")
+                        .setMessage(report)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        )
+        tvVoiceSession = session
+        session.start()
     }
 
     private fun runVoiceRouteProbe() {
