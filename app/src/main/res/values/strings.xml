@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Direct Remote for Roku TV</string>
     <string name="widget_description">Sunset remote buttons for your Roku TV, right on the home screen.</string>
+    <string name="mic_widget_description">One big mic button: tap and speak a voice command to your Roku TV.</string>
     <!-- v3.36: App Actions query patterns for the remote-key
          custom intent (see res/xml/shortcuts.xml). -->
     <string-array name="remote_key_queries">
