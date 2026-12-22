@@ -424,6 +424,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleRemoteIntent(intent: Intent?) {
         if (intent == null) return
+        // v3.48: mic-only widget — open straight into voice
+        // listening. Posted with a short delay so the activity
+        // is fully in the foreground before the recognizer
+        // starts (matters on a cold start from the widget).
+        if (intent.action == ACTION_START_VOICE) {
+            window.decorView.postDelayed({ startVoice() }, 350)
+            return
+        }
         val key = when {
             intent.action == ACTION_REMOTE_KEY ->
                 intent.getStringExtra("key")
@@ -1878,6 +1886,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val ACTION_REMOTE_KEY =
             "com.example.rokudirect.ACTION_REMOTE_KEY"
+        // v3.48: mic widget tap — start voice on open.
+        const val ACTION_START_VOICE =
+            "com.example.rokudirect.ACTION_START_VOICE"
 
         private val HELP_TEXT = """
             GETTING CONNECTED
