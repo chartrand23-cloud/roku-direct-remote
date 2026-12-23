@@ -28,9 +28,12 @@ import java.util.Locale
  * Good Lock lock-screen widget still demanded the passcode
  * before showing that screen (the plain remote widget works
  * locked because its buttons never open a screen). So the
- * mic widget now opens no activity at all: its PendingIntent
- * starts this microphone-type foreground service, which is
- * what Android allows to use the mic with no UI. It shows a
+ * mic widget opens no activity at all: v3.51 broadcasts the
+ * tap to MicWidgetProvider (the remote widget's route, after
+ * v3.50's direct getForegroundService PendingIntent still
+ * demanded unlock), which starts this microphone-type
+ * foreground service — what Android allows to use the mic
+ * with no UI. It shows a
  * "Listening…" notification (public, so it reads on the lock
  * screen), runs the shared VoiceCommands handling against
  * the saved TV address, then stops — phone stays locked.
@@ -64,8 +67,9 @@ class VoiceListenService : Service() {
             stopNow()
             return START_NOT_STICKY
         }
-        // Started via startForegroundService (the widget's
-        // PendingIntent), so startForeground must happen
+        // Started via startForegroundService (from
+        // MicWidgetProvider's broadcast onReceive), so
+        // startForeground must happen
         // promptly on every start — even a double-tap we are
         // about to ignore, and even if a check below fails.
         try {
