@@ -424,9 +424,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleRemoteIntent(intent: Intent?) {
         if (intent == null) return
-        // v3.49: the mic widget no longer lands here — it
-        // launches VoiceWidgetActivity, which can listen
-        // over the lock screen without unlocking.
+        // v3.50: the mic widget no longer lands here — it
+        // starts VoiceListenService, which listens with no
+        // screen open, lock screen included.
         val key = when {
             intent.action == ACTION_REMOTE_KEY ->
                 intent.getStringExtra("key")
@@ -1343,7 +1343,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun togglePrivateListening() {
-        // v3.49: shared with the lock-screen voice activity
+        // v3.50: shared with the lock-screen voice service
         // via VoiceCommands; only the button colour is ours.
         VoiceCommands.togglePrivateListening(
             this,
@@ -1455,8 +1455,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // v3.49: voice phrase handling lives in VoiceCommands,
-    // shared with the lock-screen VoiceWidgetActivity so
+    // v3.50: voice phrase handling lives in VoiceCommands,
+    // shared with the lock-screen VoiceListenService so
     // both mics understand exactly the same phrases.
     private fun handleVoiceCommand(heard: String) {
         VoiceCommands.execute(
@@ -1719,7 +1719,7 @@ VOICE AND KEYBOARD
 
             Tap the microphone and speak: "Netflix", "put on YouTube", "volume up", "softer", "set volume to 20", "pause", "resume", "replay", "unmute", "subtitles", "headphones", "turn off", "home", "search for Dune" and more. Anything it does not recognise gets typed into the TV's search box.
 
-            There is also a "Direct Remote Voice" widget — one big mic button for your home screen. If your phone lets you put widgets on the lock screen, it works there too without unlocking: tap, speak, done.
+            There is also a "Direct Remote Voice" widget — one big mic button. It works on your home screen and, if your phone lets you put widgets on the lock screen, there too without unlocking: tap, speak, done. No screen opens — just a "Listening" notification while it hears you.
 
             Tap the keyboard button to type on the TV. Letters go to the TV as you type them. Tap the keyboard button again to hide it.
 

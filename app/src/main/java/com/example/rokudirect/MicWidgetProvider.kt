@@ -14,11 +14,15 @@ import android.widget.RemoteViews
  * is one tap away. The full remote widget
  * (RemoteWidgetProvider) is untouched.
  *
- * v3.49: the tap launches VoiceWidgetActivity instead of
- * MainActivity. That activity is showWhenLocked, so the
- * widget works on the lock screen (where Samsung allows
- * widgets, e.g. via Good Lock) without forcing an unlock
- * first; it listens, runs the command, and finishes.
+ * v3.49 launched a showWhenLocked activity, but Samsung
+ * still demanded the passcode before showing it from the
+ * Good Lock lock-screen widget. v3.50: the tap opens no
+ * activity at all — the PendingIntent starts
+ * VoiceListenService, a microphone-type foreground
+ * service, which listens behind a notification and runs
+ * the command with the phone still locked. A widget tap
+ * is a user interaction, so starting the service this way
+ * is allowed from the background / lock screen.
  */
 class MicWidgetProvider : AppWidgetProvider() {
 
@@ -34,17 +38,14 @@ class MicWidgetProvider : AppWidgetProvider() {
 
     private fun buildViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_mic)
-        val intent = Intent(context, VoiceWidgetActivity::class.java).apply {
+        val intent = Intent(context, VoiceListenService::class.java).apply {
             // Distinct data URI so this PendingIntent never
             // collides with the full widget's plain open-app
             // PendingIntent (extras alone don't distinguish
             // PendingIntents).
             data = Uri.parse("directremote://mic")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        val pending = PendingIntent.getActivity(
+        val pending = PendingIntent.getForegroundService(
             context, REQUEST_CODE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

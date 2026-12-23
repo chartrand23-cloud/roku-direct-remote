@@ -13,14 +13,15 @@ import java.util.concurrent.Executors
 /**
  * v3.49: the phone-side voice phrase handling, extracted from
  * MainActivity so both the in-app mic button and the
- * lock-screen VoiceWidgetActivity run exactly the same
+ * lock-screen voice listener run exactly the same
  * commands. The caller supplies the TV address (MainActivity:
- * the selected TV / IP field; the widget activity: the saved
- * "tv_ip" preference) and where status text should go.
+ * the selected TV / IP field; v3.50's VoiceListenService:
+ * the saved "tv_ip" preference) and where status text
+ * should go.
  *
  * All ECP posts run on this object's single-thread executor,
  * so a command queued here still completes after
- * VoiceWidgetActivity finishes and the phone re-locks.
+ * VoiceListenService stops and the phone stays locked.
  */
 object VoiceCommands {
 
@@ -41,8 +42,8 @@ object VoiceCommands {
     /**
      * Run one heard phrase. [onDispatchDone] fires once the
      * command has been dispatched (for private listening, once
-     * the start/stop decision is made) — VoiceWidgetActivity
-     * uses it to know when it may finish.
+     * the start/stop decision is made) — VoiceListenService
+     * uses it to know when it may stop.
      */
     fun execute(
         context: Context,
