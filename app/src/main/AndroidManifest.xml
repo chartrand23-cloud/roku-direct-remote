@@ -69,12 +69,15 @@
 
         <!-- v3.50: lock-screen voice. v3.49's showWhenLocked
              activity still forced a passcode from the Good
-             Lock lock-screen widget, so the mic widget now
-             opens no activity: it starts this microphone-type
-             foreground service, which listens behind a
-             notification and stops after the command. Not
-             exported — only the widget's PendingIntent
-             (same app) starts it. -->
+             Lock lock-screen widget, so the mic widget opens
+             no activity: this microphone-type foreground
+             service listens behind a notification and stops
+             after the command. v3.51: MicWidgetProvider
+             starts it from its broadcast onReceive (the
+             full remote widget's locked-screen route), after
+             v3.50's direct getForegroundService PendingIntent
+             still demanded unlock. Not exported — only this
+             app starts it. -->
         <service
             android:name=".VoiceListenService"
             android:exported="false"
@@ -148,9 +151,12 @@
                 android:resource="@xml/remote_widget_info" />
         </receiver>
 
-        <!-- v3.48: mic-only widget — one big button. v3.50:
-             its tap starts VoiceListenService, which listens
-             with no screen open, lock screen included. -->
+        <!-- v3.48: mic-only widget — one big button. v3.51:
+             its tap broadcasts ACTION_MIC_WIDGET back here
+             (explicit intent, like RemoteWidgetProvider's
+             buttons), and onReceive starts
+             VoiceListenService, which listens with no screen
+             open, lock screen included. -->
         <receiver
             android:name=".MicWidgetProvider"
             android:exported="true"
