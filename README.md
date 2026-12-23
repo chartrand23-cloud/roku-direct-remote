@@ -23,6 +23,7 @@ no router, no home internet needed.
   playing with the screen off, and pauses for phone calls.
 - **Voice control** — tap the mic and say what you want, including
   opening apps and setting the volume by number.
+- **Voice from the lock screen** — add the 2×2 **Direct Remote Voice** mic widget and tap it to talk to your TV without unlocking your phone or opening the app. On Samsung phones, Samsung's free **Good Lock** app (LockStar module) is what lets you put widgets on the lock screen: install Good Lock from the Galaxy Store, open LockStar, and add the Direct Remote Voice widget there. The widget also works on the home screen on any Android phone.
 - **On-screen keyboard** — type into the TV's search and text
   fields from your phone.
 - **Home screen & lock screen widget** — the full sunset remote
