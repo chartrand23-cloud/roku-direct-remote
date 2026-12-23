@@ -9,15 +9,16 @@ import android.net.Uri
 import android.widget.RemoteViews
 
 /**
- * v3.48: mic-only home-screen widget — one big button that
- * opens the app and starts voice listening right away, so a
- * voice command ("softer", "put on YouTube", "search for
- * Dune") is one tap from the home screen. The full remote
- * widget (RemoteWidgetProvider) is untouched.
+ * v3.48: mic-only widget — one big button, so a voice
+ * command ("softer", "put on YouTube", "search for Dune")
+ * is one tap away. The full remote widget
+ * (RemoteWidgetProvider) is untouched.
  *
- * Speech recognition needs a foreground activity, so the tap
- * launches MainActivity with ACTION_START_VOICE; MainActivity
- * handles it in handleRemoteIntent by calling startVoice().
+ * v3.49: the tap launches VoiceWidgetActivity instead of
+ * MainActivity. That activity is showWhenLocked, so the
+ * widget works on the lock screen (where Samsung allows
+ * widgets, e.g. via Good Lock) without forcing an unlock
+ * first; it listens, runs the command, and finishes.
  */
 class MicWidgetProvider : AppWidgetProvider() {
 
@@ -33,8 +34,7 @@ class MicWidgetProvider : AppWidgetProvider() {
 
     private fun buildViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_mic)
-        val intent = Intent(context, MainActivity::class.java).apply {
-            action = MainActivity.ACTION_START_VOICE
+        val intent = Intent(context, VoiceWidgetActivity::class.java).apply {
             // Distinct data URI so this PendingIntent never
             // collides with the full widget's plain open-app
             // PendingIntent (extras alone don't distinguish

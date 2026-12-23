@@ -424,14 +424,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleRemoteIntent(intent: Intent?) {
         if (intent == null) return
-        // v3.48: mic-only widget — open straight into voice
-        // listening. Posted with a short delay so the activity
-        // is fully in the foreground before the recognizer
-        // starts (matters on a cold start from the widget).
-        if (intent.action == ACTION_START_VOICE) {
-            window.decorView.postDelayed({ startVoice() }, 350)
-            return
-        }
+        // v3.49: the mic widget no longer lands here — it
+        // launches VoiceWidgetActivity, which can listen
+        // over the lock screen without unlocking.
         val key = when {
             intent.action == ACTION_REMOTE_KEY ->
                 intent.getStringExtra("key")
@@ -1348,51 +1343,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun togglePrivateListening() {
-        if (PrivateListeningService.isRunning) {
-            stopService(Intent(this, PrivateListeningService::class.java))
-            setStatus("Private listening stopped.")
-            updatePrivateListeningButton(false)
-            return
-        }
-        val ip = targetIp ?: ipField.text?.toString()?.trim()
-        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
-        setStatus("Checking if this TV supports private listening…")
-        executor.execute {
-            val supported: Boolean? = try {
-                val conn = URL("http://$ip:8060/query/device-info")
-                    .openConnection() as HttpURLConnection
-                conn.connectTimeout = 3000
-                conn.readTimeout = 3000
-                conn.requestMethod = "GET"
-                if (conn.responseCode != 200) null
-                else {
-                    val body = conn.inputStream.bufferedReader().readText()
-                    when {
-                        body.contains("<supports-private-listening>true</supports-private-listening>") -> true
-                        body.contains("<supports-private-listening>false</supports-private-listening>") -> false
-                        else -> null
-                    }
-                }
-            } catch (e: Exception) { null }
-            if (supported == false) {
-                runOnUiThread { setStatus("This TV doesn't support private listening.") }
-                return@execute
-            }
-            val phoneIp = serverIp()
-            if (phoneIp == null) {
-                runOnUiThread { setStatus("Couldn't find this phone's IP — turn the hotspot on and try again.") }
-                return@execute
-            }
-            if (PrivateListeningService.isRunning) return@execute
-            // v3.17: the session now lives in the foreground
-            // service, not in this activity — it keeps playing
-            // with the screen off / locked.
-            runOnUiThread {
-                PrivateListeningService.start(this, ip, phoneIp)
-                updatePrivateListeningButton(true)
-            }
-        }
+        // v3.49: shared with the lock-screen voice activity
+        // via VoiceCommands; only the button colour is ours.
+        VoiceCommands.togglePrivateListening(
+            this,
+            targetIp ?: ipField.text?.toString()?.trim(),
+            "No TV IP yet — enter it above.",
+            onStatus = { setStatus(it) },
+            onToast = { toast(it) },
+            onChanged = { updatePrivateListeningButton(it) }
+        )
     }
+
     // ---- v2.0 Keyboard / Voice -----------------------------------------
     // Touchpad removed in v2.0 (no real use for it). The keyboard sends
     // Roku Lit_ keys, one character at a time, which is what the TV's
@@ -1437,18 +1399,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-    }
-
-    private fun sendTypedText(text: String) {
-        executor.execute {
-            for (ch in text) {
-                val ip = targetIp ?: ipField.text?.toString()?.trim() ?: continue
-                val enc = URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20")
-                postCode("/keypress/Lit_$enc", ip)
-                Thread.sleep(60)
-            }
-            runOnUiThread { setStatus("Typed \"${text.take(40)}\" to TV") }
-        }
     }
 
     private fun startVoice() {
@@ -1505,176 +1455,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-        // v1.9: voice now opens 11 apps. App IDs are the Roku channel
-    // IDs; Live TV is the TV tuner input (tvinput.dtv). Crave's
-    // channel ID was not published anywhere I could find, so voice
-    // opens Roku Search and types "Crave" instead — pick it on the
-    // TV. Paramount+ is 31440 in most listings; if it does not open,
-    // tell me and I will switch it to 57665.
-    // v2.0: voice volume numbers. Roku ECP has no set-volume command,
-    // only VolumeUp/VolumeDown steps, so "set volume to N" goes down to
-    // 0 (100 downs) then up N steps; "volume up/down N" repeats N times.
-    private fun repeatKey(key: String, n: Int) {
-        val count = n.coerceIn(1, 100)
-        executor.execute {
-            repeat(count) {
-                val ip = targetIp ?: ipField.text?.toString()?.trim()
-                    ?: return@execute
-                postCode("/keypress/$key", ip)
-                Thread.sleep(80)
-            }
-        }
-    }
-
-    private fun setVolume(n: Int) {
-        val target = n.coerceIn(0, 100)
-        executor.execute {
-            val ip = targetIp ?: ipField.text?.toString()?.trim()
-                ?: return@execute
-            // v3.32: hold test verdict (Louis's TV, 2026-12-12):
-            // asked 15, landed 8 — the TV's hold ramp is slower
-            // than tapping, so holds are out. Fast taps instead:
-            // same exact count as before, much shorter pause
-            // between presses.
-            repeat(100) { postCode("/keypress/VolumeDown", ip); Thread.sleep(10) }
-            repeat(target) { postCode("/keypress/VolumeUp", ip); Thread.sleep(10) }
-            runOnUiThread { setStatus("Volume set to $target") }
-        }
-    }
-
-    // v3.47: expanded phone-side voice phrases (Gemini's
-    // suggestions, relayed by Louis): resume/replay, unmute,
-    // softer, options/info/star, switch to/go to/put on an
-    // app, turn on/off, subtitles, headphones, and
-    // search/find/watch <title> via Roku cross-app search.
-    // Order matters: "unmute" contains "mute", "turn on
-    // subtitles" is not power, "volume down" is not Down.
+    // v3.49: voice phrase handling lives in VoiceCommands,
+    // shared with the lock-screen VoiceWidgetActivity so
+    // both mics understand exactly the same phrases.
     private fun handleVoiceCommand(heard: String) {
-        val s = heard.lowercase(Locale.getDefault()).trim()
-            .trimEnd('.', '!', '?')
-        val num = Regex("\\d+").find(s)?.value?.toIntOrNull()
-        // search/find/watch/play <title>: cross-app search,
-        // unless the title is just a known app ("watch
-        // Netflix" opens Netflix, handled below).
-        val titleQuery = Regex(
-            "^(?:please )?(?:search for|search|find|look for|watch|play)\\s+(.+)$")
-            .find(s)?.groupValues?.get(1)?.trim()
-        val knownApps = listOf("live tv", "media player", "roku channel",
-            "netflix", "apple tv", "crave", "paramount", "youtube",
-            "tubi", "disney", "prime")
-        when {
-            num != null && s.contains("volume") && (s.contains("to") || s.contains("set")) ->
-                setVolume(num)
-            num != null && (s.contains("volume up") || s.contains("louder")) ->
-                repeatKey("VolumeUp", num)
-            num != null && (s.contains("volume down") || s.contains("quieter") ||
-                s.contains("softer")) -> repeatKey("VolumeDown", num)
-            // Captions / headphones before power: "turn on
-            // subtitles" and "turn off headphones" are not TV power.
-            s.contains("subtitle") || s.contains("caption") ||
-                s.contains("closed caption") -> sendKey("ClosedCaption")
-            s.contains("headphone") || s.contains("private listening") -> {
-                val wantOff = s.contains("off") || s.contains("stop")
-                val wantOn = s.contains(" on") || s.contains("start")
-                if ((!wantOff && !wantOn) ||
-                    (wantOff && PrivateListeningService.isRunning) ||
-                    (wantOn && !PrivateListeningService.isRunning))
-                    togglePrivateListening()
-                else setStatus("Private listening already " +
-                    if (wantOff) "off." else "on.")
-            }
-            s.contains("turn on") || s.contains("power on") ||
-                s == "tv on" -> sendKey("PowerOn")
-            s.contains("turn off") || s.contains("power off") ||
-                s == "tv off" -> sendKey("PowerOff")
-            // Apps: also covers "switch to / go to / put on X".
-            s.contains("live tv") || s.contains("tv guide") || s == "guide" ->
-                launchApp("tvinput.dtv")
-            s.contains("media player") -> launchApp(2213)
-            s.contains("roku channel") -> launchApp(151908)
-            s.contains("netflix") -> launchApp(12)
-            s.contains("apple tv") -> launchApp(551012)
-            s.contains("crave") -> searchForApp("Crave")
-            s.contains("paramount") -> launchApp(31440)
-            s.contains("youtube") -> launchApp(837)
-            s.contains("tubi") -> launchApp(41468)
-            s.contains("disney") -> launchApp(291097)
-            s.contains("prime") -> launchApp(13)
-            !titleQuery.isNullOrBlank() &&
-                knownApps.none { titleQuery.contains(it) } ->
-                searchTitle(titleQuery)
-            s.contains("volume up") || s.contains("louder") ||
-                s.contains("turn it up") || s.contains("turn up") ->
-                sendKey("VolumeUp")
-            s.contains("volume down") || s.contains("quieter") ||
-                s.contains("softer") || s.contains("turn it down") ||
-                s.contains("turn down") -> sendKey("VolumeDown")
-            // Unmute before mute: the TV only has a mute toggle,
-            // so this presses it — correct when muted, which is
-            // when anyone says "unmute".
-            s.contains("unmute") -> sendKey("VolumeMute")
-            s.contains("mute") -> sendKey("VolumeMute")
-            s.contains("options") || s.contains("info") ||
-                s == "star" || s.contains("star button") -> sendKey("Info")
-            s.contains("replay") -> sendKey("InstantReplay")
-            s.contains("resume") || s.contains("pause") ||
-                s.contains("play") -> sendKey("Play")
-            s.contains("rewind") -> sendKey("Rev")
-            s.contains("fast forward") -> sendKey("Fwd")
-            s.contains("home") -> sendKey("Home")
-            s.contains("back") -> sendKey("Back")
-            s == "up" || s.contains("go up") || s.contains("move up") ->
-                sendKey("Up")
-            s == "down" || s.contains("go down") || s.contains("move down") ->
-                sendKey("Down")
-            s.contains("left") -> sendKey("Left")
-            s.contains("right") -> sendKey("Right")
-            s.contains("ok") || s.contains("select") || s.contains("enter") ->
-                sendKey("Select")
-            else -> sendTypedText(heard)
-        }
+        VoiceCommands.execute(
+            context = this,
+            heard = heard,
+            ip = targetIp ?: ipField.text?.toString()?.trim(),
+            ipMissingMessage = "No TV IP yet — enter it above.",
+            onStatus = { setStatus(it) },
+            onToast = { toast(it) }
+        )
     }
 
-    // v3.47: Roku cross-app search. ECP POST
-    // /search/browse?keyword=<title> opens Roku Search with
-    // results across apps. If the TV rejects it, fall back
-    // to opening Search and typing the title.
-    private fun searchTitle(title: String) {
-        val ip = targetIp ?: ipField.text?.toString()?.trim()
-        if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
-        val enc = URLEncoder.encode(title, "UTF-8").replace("+", "%20")
-        executor.execute {
-            val code = postCode("/search/browse?keyword=$enc", ip)
-            runOnUiThread {
-                if (code in 200..299)
-                    setStatus("Searching the TV for \"$title\" — HTTP $code")
-                else {
-                    setStatus("Search browse HTTP $code — typing it instead.")
-                    searchForApp(title)
-                }
-            }
-        }
-    }
-
-        private fun searchForApp(name: String) {
-        sendKey("Search")
-        executor.execute {
-            Thread.sleep(900)
-            for (ch in name) {
-                val ip = targetIp ?: ipField.text?.toString()?.trim() ?: continue
-                val enc = URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20")
-                postCode("/keypress/Lit_$enc", ip)
-                Thread.sleep(60)
-            }
-        }
-        }
-
-            private fun launchApp(id: String) {
+    private fun launchApp(id: String) {
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         if (ip.isNullOrEmpty()) { toast("No TV IP yet — enter it above."); return }
         recordChannelLaunch(id)
         post("/launch/$id", ip)
-            }
+    }
 
     private fun launchApp(id: Int) = launchApp(id.toString())
 
@@ -1886,9 +1686,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val ACTION_REMOTE_KEY =
             "com.example.rokudirect.ACTION_REMOTE_KEY"
-        // v3.48: mic widget tap — start voice on open.
-        const val ACTION_START_VOICE =
-            "com.example.rokudirect.ACTION_START_VOICE"
 
         private val HELP_TEXT = """
             GETTING CONNECTED
@@ -1921,6 +1718,8 @@ If this app is on screen and you summon your phone's default assistant, it can p
 VOICE AND KEYBOARD
 
             Tap the microphone and speak: "Netflix", "put on YouTube", "volume up", "softer", "set volume to 20", "pause", "resume", "replay", "unmute", "subtitles", "headphones", "turn off", "home", "search for Dune" and more. Anything it does not recognise gets typed into the TV's search box.
+
+            There is also a "Direct Remote Voice" widget — one big mic button for your home screen. If your phone lets you put widgets on the lock screen, it works there too without unlocking: tap, speak, done.
 
             Tap the keyboard button to type on the TV. Letters go to the TV as you type them. Tap the keyboard button again to hide it.
 
