@@ -63,6 +63,23 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- v3.49: lock-screen voice. The mic widget launches
+             this instead of MainActivity so a voice command
+             works without unlocking: showWhenLocked +
+             turnScreenOn put it over the lock screen,
+             excludeFromRecents + empty taskAffinity keep it
+             out of the app's task, and it finishes as soon as
+             the command is dispatched. Not exported — only
+             the widget's PendingIntent (same app) starts it. -->
+        <activity
+            android:name=".VoiceWidgetActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
         <!-- v3.17: private listening runs as a foreground service
              (mediaPlayback) so it keeps playing with the screen
              off / locked, with a wake lock and a Wi-Fi lock for
@@ -131,8 +148,9 @@
                 android:resource="@xml/remote_widget_info" />
         </receiver>
 
-        <!-- v3.48: mic-only widget — one big button that opens
-             the app and starts voice listening right away. -->
+        <!-- v3.48: mic-only widget — one big button. v3.49:
+             it launches VoiceWidgetActivity, which listens
+             over the lock screen without unlocking. -->
         <receiver
             android:name=".MicWidgetProvider"
             android:exported="true"
