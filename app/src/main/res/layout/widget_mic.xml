@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v3.48 mic-only widget: one big sunset button. v3.49:
-     tapping it opens VoiceWidgetActivity, which listens
-     over the lock screen (see MicWidgetProvider).
+<!-- v3.48 mic-only widget: one big sunset button. v3.50:
+     tapping it starts VoiceListenService, which listens
+     with no screen open (see MicWidgetProvider).
      RemoteViews-safe views only. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widgetMicButton"
