@@ -233,21 +233,21 @@ class MainActivity : AppCompatActivity() {
         // TVs/apps may ignore it — the star (Options) menu
         // remains the fallback. Sleep timer opens its dialog.
         bindKey(R.id.captionsButton, "ClosedCaption")
-        findViewById<Button>(R.id.sleepTimerButton)
+        findViewById<View>(R.id.sleepTimerButton)
             .setOnClickListener { showSleepTimerDialog() }
-        findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
+        findViewById<View>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
         // Mirror removed (Smart View demands hotspot off).
         findViewById<View>(R.id.inputButton).setOnClickListener { showInputDialog() }
-        findViewById<Button>(R.id.refreshChannelsButton).setOnClickListener { loadChannels() }
+        findViewById<View>(R.id.refreshChannelsButton).setOnClickListener { loadChannels() }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
-        findViewById<Button>(R.id.pickMovieButton).setOnClickListener {
+        findViewById<View>(R.id.pickMovieButton).setOnClickListener {
             pickMoviesLauncher.launch(arrayOf("video/*", "image/*"))
         }
-        findViewById<Button>(R.id.dlnaButton).setOnClickListener { startDlna() }
-        findViewById<Button>(R.id.stopServerButton).setOnClickListener { stopServers() }
-        findViewById<Button>(R.id.mediaPlayerButton).setOnClickListener { launchApp(2213) }
+        findViewById<View>(R.id.dlnaButton).setOnClickListener { startDlna() }
+        findViewById<View>(R.id.stopServerButton).setOnClickListener { stopServers() }
+        findViewById<View>(R.id.mediaPlayerButton).setOnClickListener { launchApp(2213) }
                 // v1.9: Play on TV button and While playing row removed —
         // Play on Roku is dead on OS 16, and Back 10s / Pause-Play /
         // Seek never worked on DLNA movies. The main remote's Play /
@@ -279,12 +279,12 @@ class MainActivity : AppCompatActivity() {
         }
         // v3.0: auto-discovery — Find Rokus scans for Roku TVs/sticks,
         // Scan the network sweeps the subnet as a fallback.
-        findViewById<Button>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
-        findViewById<Button>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
+        findViewById<View>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
+        findViewById<View>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
         // v3.30: Help button — built-in instructions, no internet needed.
-        findViewById<Button>(R.id.helpButton).setOnClickListener { showHelp() }
+        findViewById<View>(R.id.helpButton).setOnClickListener { showHelp() }
         // v3.28: support button — opens the Ko-fi tip page in the browser.
-        findViewById<Button>(R.id.supportButton).setOnClickListener {
+        findViewById<View>(R.id.supportButton).setOnClickListener {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/louischartrand")))
             } catch (e: Exception) {
@@ -293,27 +293,27 @@ class MainActivity : AppCompatActivity() {
         }
         loadSavedDevices()
         val statusPanel = findViewById<LinearLayout>(R.id.statusPanel)
-        findViewById<Button>(R.id.statusToggleButton).setOnClickListener {
+        findViewById<View>(R.id.statusToggleButton).setOnClickListener {
             val show = statusPanel.visibility != View.VISIBLE
             statusPanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "Hide status & TV IP"
+            findViewById<TextView>(R.id.statusToggleText).text = if (show) "Hide status & TV IP"
             else "Show status & TV IP"
         }
         val playMoviePanel = findViewById<LinearLayout>(R.id.playMoviePanel)
-        findViewById<Button>(R.id.playMovieToggleButton).setOnClickListener {
+        findViewById<View>(R.id.playMovieToggleButton).setOnClickListener {
             val show = playMoviePanel.visibility != View.VISIBLE
             playMoviePanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "Play Movie  ▾"
+            findViewById<TextView>(R.id.playMovieToggleText).text = if (show) "Play Movie  ▾"
             else "Play Movie  ▸"
         }
         // v3.33: Channels panel, hidden like Play Movie so the
         // grid does not take over the remote. Loading happens
         // each time it is opened, so new channels show up.
         val channelsPanel = findViewById<LinearLayout>(R.id.channelsPanel)
-        findViewById<Button>(R.id.channelsToggleButton).setOnClickListener {
+        findViewById<View>(R.id.channelsToggleButton).setOnClickListener {
             val show = channelsPanel.visibility != View.VISIBLE
             channelsPanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "Apps  ▾"
+            findViewById<TextView>(R.id.channelsToggleText).text = if (show) "Apps  ▾"
             else "Apps  ▸"
             if (show) loadChannels()
         }
@@ -327,17 +327,17 @@ class MainActivity : AppCompatActivity() {
             targetIp = savedInstanceState.getString("target_ip")
             if (savedInstanceState.getBoolean("status_panel_open", false)) {
                 statusPanel.visibility = View.VISIBLE
-                findViewById<Button>(R.id.statusToggleButton).text =
+                findViewById<View>(R.id.statusToggleButton).text =
                     "Hide status & TV IP"
             }
             if (savedInstanceState.getBoolean("movie_panel_open", false)) {
                 playMoviePanel.visibility = View.VISIBLE
-                findViewById<Button>(R.id.playMovieToggleButton).text =
+                findViewById<View>(R.id.playMovieToggleButton).text =
                     "Play Movie  ▾"
             }
             if (savedInstanceState.getBoolean("channels_panel_open", false)) {
                 channelsPanel.visibility = View.VISIBLE
-                findViewById<Button>(R.id.channelsToggleButton).text =
+                findViewById<View>(R.id.channelsToggleButton).text =
                     "Apps  ▾"
                 loadChannels()
             }
@@ -781,7 +781,7 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(ContextCompat.getColor(
                         this@MainActivity, R.color.text_primary))
                     textSize = 15f
-                    setBackgroundResource(R.drawable.btn_sunset_purple)
+                    setBackgroundResource(R.drawable.btn_gloss_dark)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, height).apply {
                         this.topMargin = topMargin
@@ -807,7 +807,7 @@ class MainActivity : AppCompatActivity() {
         saveDevice(device)
         setStatus("Connected to ${device.name} (${device.ip}) — remote buttons are live.")
         findViewById<LinearLayout>(R.id.statusPanel).visibility = View.GONE
-        findViewById<Button>(R.id.statusToggleButton).text = "Show status & TV IP"
+        findViewById<View>(R.id.statusToggleButton).text = "Show status & TV IP"
     }
 
     /** GET /query/device-info and pull the friendly name + model out
@@ -1343,15 +1343,15 @@ class MainActivity : AppCompatActivity() {
     // icon) but no RTP arrived, so v3.6 tries Roam's NCLI-first
     // flow. Only a real test on the TV proves it.
     // The headphones button shows whether private listening
-    // is on — orange while listening, pink when off (v3.30
-    // sunset look). Called when the service starts/stops,
+    // is on — sunset accent while listening, dark when off
+    // (v3.56 colour system). Called when the service starts/stops,
     // when it ends on its own (via the status broadcast), and
     // in onResume to sync with the service's real state.
     private fun updatePrivateListeningButton(listening: Boolean) {
         findViewById<View>(R.id.privateListeningButton)
             .setBackgroundResource(
-                if (listening) R.drawable.btn_gloss_orange
-                else R.drawable.btn_gloss_pink
+                if (listening) R.drawable.btn_gloss_sunset
+                else R.drawable.btn_gloss_dark
             )
     }
 
