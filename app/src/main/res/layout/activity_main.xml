@@ -39,9 +39,9 @@
             android:layout_marginTop="10dp"
             android:background="@drawable/card_sunset"
             android:orientation="vertical"
-            android:paddingStart="16dp"
+            android:paddingStart="30dp" android:includeFontPadding="false"
             android:paddingTop="10dp"
-            android:paddingEnd="16dp"
+            android:paddingEnd="30dp" android:includeFontPadding="false"
             android:paddingBottom="10dp">
             <TextView
                 android:id="@+id/connectedText"
@@ -67,8 +67,11 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="10dp"
-            android:background="@drawable/btn_sunset_ghost"
-            android:text="Show status &amp; TV IP"
+            android:background="@drawable/btn_gloss_ghost"
+            android:drawableStart="@drawable/ic_info"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Show status &amp; TV IP"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
@@ -114,8 +117,8 @@
             android:background="@drawable/card_sunset"
             android:hint="TV IP"
             android:inputType="text"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
+            android:paddingStart="30dp" android:includeFontPadding="false"
+            android:paddingEnd="30dp" android:includeFontPadding="false"
             android:text="10.213.212.221"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_muted"
@@ -128,8 +131,11 @@
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:layout_marginTop="8dp"
-            android:background="@drawable/btn_sunset_orange"
-            android:text="Find Rokus"
+            android:background="@drawable/btn_gloss_orange"
+            android:drawableStart="@drawable/ic_search"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Find Rokus"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
@@ -155,8 +161,11 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="8dp"
-            android:background="@drawable/btn_sunset_ghost"
-            android:text="Scan the network instead"
+            android:background="@drawable/btn_gloss_ghost"
+            android:drawableStart="@drawable/ic_network"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Scan the network instead"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
@@ -250,7 +259,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Up"
                 android:gravity="bottom|center_horizontal" android:padding="0dp"
-                android:paddingBottom="2dp"
+                android:paddingBottom="10dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="⌃" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -261,7 +270,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Down"
                 android:gravity="top|center_horizontal" android:padding="0dp"
-                android:paddingTop="2dp"
+                android:paddingTop="10dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="⌄" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -272,7 +281,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Left"
                 android:gravity="center_vertical|end" android:padding="0dp"
-                android:paddingEnd="4dp"
+                android:paddingEnd="30dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="‹" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -283,7 +292,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Right"
                 android:gravity="center_vertical|start" android:padding="0dp"
-                android:paddingStart="4dp"
+                android:paddingStart="30dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="›" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -385,14 +394,29 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="14sp" />
             </LinearLayout>
-            <TextView
+            <!-- v3.54: proper vertical waveform bars (the
+                 block glyphs rendered as a flat blob). -->
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:gravity="end|center_vertical"
-                android:text="▂▅▇▅▂"
-                android:textColor="@color/text_primary"
-                android:textSize="18sp" />
+                android:orientation="horizontal">
+                <View android:layout_width="4dp" android:layout_height="8dp"
+                    android:background="@drawable/wave_bar" />
+                <View android:layout_width="4dp" android:layout_height="16dp"
+                    android:layout_marginStart="3dp"
+                    android:background="@drawable/wave_bar" />
+                <View android:layout_width="4dp" android:layout_height="24dp"
+                    android:layout_marginStart="3dp"
+                    android:background="@drawable/wave_bar" />
+                <View android:layout_width="4dp" android:layout_height="16dp"
+                    android:layout_marginStart="3dp"
+                    android:background="@drawable/wave_bar" />
+                <View android:layout_width="4dp" android:layout_height="8dp"
+                    android:layout_marginStart="3dp"
+                    android:background="@drawable/wave_bar" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Keyboard / private listening icon buttons. -->
@@ -401,21 +425,39 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:orientation="horizontal">
-            <ImageButton android:id="@+id/keyboardIconButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_orange"
+<LinearLayout android:id="@+id/keyboardIconButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_orange"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Keyboard"
-                android:src="@drawable/ic_keyboard"
-                android:padding="8dp" android:scaleType="fitCenter"
-                android:tint="@color/text_primary" />
-            <ImageButton android:id="@+id/privateListeningButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_keyboard"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Keyboard"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/privateListeningButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_sunset_pink"
+                android:background="@drawable/btn_gloss_pink"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Private listening"
-                android:src="@drawable/ic_headphones"
-                android:padding="8dp" android:scaleType="fitCenter"
-                android:tint="@color/text_primary" />
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_headphones"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Headphones"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -433,28 +475,56 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:orientation="horizontal">
-            <ImageButton android:id="@+id/rewindButton" android:layout_width="0dp"
-                android:layout_height="56dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_purple"
+            <LinearLayout android:id="@+id/rewindButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_purple"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Rewind"
-                android:src="@drawable/ic_rewind"
-                android:scaleType="center"
-                android:tint="@color/text_primary" />
-            <ImageButton android:id="@+id/playButton" android:layout_width="0dp"
-                android:layout_height="56dp" android:layout_weight="1"
-                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-                android:background="@drawable/btn_sunset_orange"
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_rewind"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Rewind"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/playButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/btn_gloss_orange"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Play / Pause"
-                android:src="@drawable/ic_play_pause"
-                android:scaleType="center"
-                android:tint="@color/text_primary" />
-            <ImageButton android:id="@+id/forwardButton" android:layout_width="0dp"
-                android:layout_height="56dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_pink"
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_play_pause"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Play / Pause"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/forwardButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_pink"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Fast forward"
-                android:src="@drawable/ic_fast_forward"
-                android:scaleType="center"
-                android:tint="@color/text_primary" />
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_fast_forward"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Forward"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Instant Replay (jump back ~10s) and Options (star). -->
@@ -463,21 +533,39 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
-            <ImageButton android:id="@+id/replayButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_magenta"
+            <LinearLayout android:id="@+id/replayButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_magenta"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Instant replay"
-                android:src="@drawable/ic_replay"
-                android:scaleType="center"
-                android:tint="@color/text_primary" />
-            <ImageButton android:id="@+id/optionsButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_replay"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Replay"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/optionsButton" android:layout_width="0dp"
+                android:layout_height="68dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_sunset_purple"
+                android:background="@drawable/btn_gloss_purple"
+                android:clickable="true" android:focusable="true"
                 android:contentDescription="Options"
-                android:src="@drawable/ic_star"
-                android:scaleType="center"
-                android:tint="@color/text_primary" />
+                android:gravity="center" android:orientation="vertical"
+                android:padding="6dp">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_star"
+                    android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:text="Options"
+                    android:textColor="@color/text_primary" android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- v3.36: captions toggle + sleep timer. -->
@@ -487,15 +575,21 @@
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
             <Button android:id="@+id/captionsButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
-                android:background="@drawable/btn_sunset_orange"
-                android:text="CC  Captions" android:textAllCaps="false"
+                android:layout_height="56dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_orange"
+                android:drawableStart="@drawable/ic_cc"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Captions" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="15sp"
                 android:textStyle="bold" />
             <Button android:id="@+id/sleepTimerButton" android:layout_width="0dp"
-                android:layout_height="52dp" android:layout_weight="1"
+                android:layout_height="56dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_sunset_purple"
+                android:background="@drawable/btn_gloss_purple"
+                android:drawableStart="@drawable/ic_sleep"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Sleep timer" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="15sp"
                 android:textStyle="bold" />
@@ -507,8 +601,11 @@
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
             <Button android:id="@+id/liveTvButton" android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:background="@drawable/btn_sunset_purple"
+                android:layout_height="56dp"
+                android:background="@drawable/btn_gloss_purple"
+                android:drawableStart="@drawable/ic_tv"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Live TV" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="15sp"
                 android:textStyle="bold" />
@@ -521,8 +618,11 @@
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="10dp"
-            android:background="@drawable/btn_sunset_orange"
-            android:text="▶  Apps"
+            android:background="@drawable/btn_gloss_orange"
+            android:drawableStart="@drawable/ic_apps"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Apps  ▸"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="17sp"
@@ -562,7 +662,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="12dp"
-                android:background="@drawable/btn_sunset_ghost"
+                android:background="@drawable/btn_gloss_ghost"
+                android:drawableStart="@drawable/ic_refresh"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Refresh apps"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -580,8 +683,8 @@
             android:background="@drawable/card_sunset"
             android:hint="Type here — it goes to the TV as you type"
             android:inputType="text"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
+            android:paddingStart="30dp" android:includeFontPadding="false"
+            android:paddingEnd="30dp" android:includeFontPadding="false"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_muted"
             android:textSize="16sp"
@@ -593,8 +696,11 @@
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="20dp"
-            android:background="@drawable/btn_sunset_purple"
-            android:text="▶  Play Movie"
+            android:background="@drawable/btn_gloss_purple"
+            android:drawableStart="@drawable/ic_film"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Play Movie  ▸"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="17sp"
@@ -627,7 +733,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="12dp"
-                android:background="@drawable/btn_sunset_orange"
+                android:background="@drawable/btn_gloss_orange"
+                android:drawableStart="@drawable/ic_folder"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Choose movie or photo file(s)"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -657,7 +766,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="8dp"
-                android:background="@drawable/btn_sunset_pink"
+                android:background="@drawable/btn_gloss_pink"
+                android:drawableStart="@drawable/ic_share_wifi"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Share as DLNA server"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -669,7 +781,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="8dp"
-                android:background="@drawable/btn_sunset_magenta"
+                android:background="@drawable/btn_gloss_magenta"
+                android:drawableStart="@drawable/ic_tv"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Open Roku Media Player on TV"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -680,7 +795,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="8dp"
-                android:background="@drawable/btn_sunset_coral"
+                android:background="@drawable/btn_gloss_coral"
+                android:drawableStart="@drawable/ic_stop"
+                android:drawablePadding="10dp"
+                android:gravity="center"
                 android:text="Stop sharing"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -701,7 +819,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.53"
+            android:text="Direct Remote for Roku TV  •  v3.54"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -718,10 +836,13 @@
                 android:id="@+id/helpButton"
                 android:layout_width="wrap_content"
                 android:layout_height="52dp"
-                android:background="@drawable/btn_sunset_orange"
+                android:background="@drawable/btn_gloss_orange"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
-                android:text="\?  Help"
+                android:drawableStart="@drawable/ic_help"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Help"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
@@ -732,10 +853,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="52dp"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_sunset_ghost"
+                android:background="@drawable/btn_gloss_ghost"
                 android:paddingStart="24dp"
                 android:paddingEnd="24dp"
-                android:text="☕ Support this app"
+                android:drawableStart="@drawable/ic_coffee"
+                android:drawablePadding="10dp"
+                android:gravity="center"
+                android:text="Support this app"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp" />
