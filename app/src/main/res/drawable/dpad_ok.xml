@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.52: glowing gradient OK in the centre of the D-pad. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:angle="315" android:startColor="#7B1FA2" android:centerColor="#E91E63" android:endColor="#FB8C00" android:type="linear" />
+    <stroke android:width="2dp" android:color="#88FFFFFF" />
+</shape>

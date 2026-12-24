@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.52: big dark circular D-pad ring. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:angle="270" android:startColor="#311B5E" android:endColor="#1A0F38" android:type="linear" />
+    <stroke android:width="2dp" android:color="#66FFFFFF" />
+</shape>
