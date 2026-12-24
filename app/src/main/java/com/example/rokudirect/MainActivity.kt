@@ -277,10 +277,9 @@ class MainActivity : AppCompatActivity() {
                 imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
             }
         }
-        // v3.0: auto-discovery — Find Rokus scans for Roku TVs/sticks,
-        // Scan the network sweeps the subnet as a fallback.
+        // v3.58: one Find Rokus button — quick SSDP first, then an
+        // automatic subnet sweep if nothing answers (hotspot case).
         findViewById<View>(R.id.findRokusButton).setOnClickListener { startRokuScan() }
-        findViewById<View>(R.id.scanNetworkButton).setOnClickListener { startSubnetScan() }
         // v3.30: Help button — built-in instructions, no internet needed.
         findViewById<View>(R.id.helpButton).setOnClickListener { showHelp() }
         // v3.28: support button — opens the Ko-fi tip page in the browser.
@@ -850,7 +849,10 @@ class MainActivity : AppCompatActivity() {
     /** SSDP M-SEARCH with ST roku:ecp, sent on the same interface
      *  the TV is on (same pattern as startSsdp in v1.3: bind the
      *  multicast socket to the hotspot / Wi-Fi interface, not the
-     *  mobile-data default). Listens ~4 seconds for replies. */
+     *  mobile-data default). Listens ~4 seconds for replies.
+     *  v3.58: if nothing answers the quick way (multicast does not
+     *  cross a phone hotspot), fall through automatically to the
+     *  subnet sweep — one button for hotspot and Wi-Fi alike. */
     private fun startRokuScan() {
         if (scanning) { toast("Already scanning…"); return }
         scanning = true
@@ -858,6 +860,9 @@ class MainActivity : AppCompatActivity() {
         discoveryExecutor.execute {
             var lock: WifiManager.MulticastLock? = null
             var socket: MulticastSocket? = null
+            // New finds THIS run only — foundDevices may already hold
+            // saved TVs, which must not suppress the fallback sweep.
+            var ssdpFound = 0
             try {
                 val wifi = applicationContext.getSystemService(
                     Context.WIFI_SERVICE) as WifiManager
@@ -901,6 +906,7 @@ class MainActivity : AppCompatActivity() {
                             RegexOption.IGNORE_CASE)
                             .find(text)?.groupValues?.get(1)
                         if (loc != null && foundIps.add(loc)) {
+                            ssdpFound++
                             addFoundDevice(fetchRokuDevice(loc)
                                 ?: RokuDevice("Roku ($loc)", loc))
                             runOnUiThread {
@@ -913,51 +919,69 @@ class MainActivity : AppCompatActivity() {
                     } catch (ignored: Exception) {
                     }
                 }
-                runOnUiThread {
-                    scanStatusText.text = if (foundDevices.isEmpty()) {
-                        "No Rokus found — check the TV is on and on the " +
-                            "same Wi-Fi, or enter the IP below."
-                    } else {
-                        "Found ${foundDevices.size} Roku(s) — tap one to connect."
+                if (ssdpFound > 0) {
+                    runOnUiThread {
+                        scanStatusText.text =
+                            "Found ${foundDevices.size} Roku(s) — tap one to connect."
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread { scanStatusText.text = "Scan failed: ${e.message}" }
+                // Quick way failed outright — the sweep below is the
+                // fallback either way, so only log it in the status
+                // if the sweep cannot run (handled there).
             } finally {
-                scanning = false
                 try { socket?.close() } catch (ignored: Exception) {}
                 try { lock?.release() } catch (ignored: Exception) {}
+                if (ssdpFound == 0) {
+                    // Hand off with scanning still true so a second tap
+                    // cannot double-run; the sweep clears it when done
+                    // (including its no-network early return).
+                    runOnUiThread { startSubnetScan(fallback = true) }
+                } else {
+                    scanning = false
+                }
             }
         }
     }
 
     /** Fallback for links where multicast does not reach the TV
      *  (e.g. phone-as-hotspot): sweep the phone's /24 subnet and
-     *  list every address answering on port 8060. */
-    private fun startSubnetScan() {
-        if (scanning) { toast("Already scanning…"); return }
+     *  list every address answering on port 8060. Runs on the UI
+     *  thread; with fallback=true the caller already holds the
+     *  scanning flag and hands it over. */
+    private fun startSubnetScan(fallback: Boolean = false) {
+        if (scanning && !fallback) { toast("Already scanning…"); return }
         val baseIp = serverIp()
             ?: ipField.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         if (baseIp.isNullOrEmpty()) {
+            scanning = false
             scanStatusText.text =
                 "No network to scan — connect to Wi-Fi or the hotspot first."
             return
         }
         val prefix = baseIp.substringBeforeLast('.', "")
         if (prefix.isEmpty()) {
+            scanning = false
             scanStatusText.text =
                 "No network to scan — connect to Wi-Fi or the hotspot first."
             return
         }
         scanning = true
-        scanStatusText.text = "Scanning $prefix.1 – $prefix.254…"
+        scanStatusText.text = if (fallback) {
+            "No answer the quick way — checking every address " +
+                "($prefix.1 – $prefix.254)…"
+        } else {
+            "Scanning $prefix.1 – $prefix.254…"
+        }
         val remaining = AtomicInteger(254)
+        val sweepFound = AtomicInteger(0)
         for (last in 1..254) {
             val ip = "$prefix.$last"
             subnetExecutor.execute {
                 try {
                     val device = fetchRokuDevice(ip, 300)
                     if (device != null) {
+                        sweepFound.incrementAndGet()
                         addFoundDevice(device)
                         runOnUiThread {
                             scanStatusText.text =
@@ -969,12 +993,16 @@ class MainActivity : AppCompatActivity() {
                     if (remaining.decrementAndGet() == 0) {
                         scanning = false
                         runOnUiThread {
-                            scanStatusText.text = if (foundDevices.isEmpty()) {
-                                "No Roku(s) found on this network — check the TV is on " +
-                                    "and on the same Wi-Fi, or enter the IP below."
-                            } else {
-                                "Network scan finished — found " +
-                                    "${foundDevices.size} Roku(s). Tap one to connect."
+                            scanStatusText.text = when {
+                                sweepFound.get() > 0 ->
+                                    "Found ${foundDevices.size} Roku(s) — " +
+                                        "tap one to connect."
+                                foundDevices.isNotEmpty() ->
+                                    "No new Rokus found — saved Roku(s) " +
+                                        "below, tap one to connect."
+                                else ->
+                                    "No Rokus found — check the TV is on and on the " +
+                                        "same hotspot or Wi-Fi, or enter the IP above."
                             }
                         }
                     }
@@ -1758,7 +1786,7 @@ VOICE AND KEYBOARD
 
             IF SOMETHING DOES NOT WORK
 
-            TV not found: make sure the TV is on and on the same hotspot or Wi-Fi as the phone, then tap Find Rokus again. "Scan the network instead" is a slower backup scan.
+            TV not found: make sure the TV is on and on the same hotspot or Wi-Fi as the phone, then tap Find Rokus again. It checks the quick way first, then every address, so give it a few seconds.
 
             Buttons do nothing: check the dot is green, and check "Control by mobile apps" is Enabled on the TV (see above).
 
