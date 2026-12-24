@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var connectedText: TextView
+    private lateinit var connectedDetailText: TextView
     private lateinit var ipField: EditText
     private lateinit var movieText: TextView
     private lateinit var serverText: TextView
@@ -193,6 +194,7 @@ class MainActivity : AppCompatActivity() {
 
         statusText = findViewById(R.id.statusText)
         connectedText = findViewById(R.id.connectedText)
+        connectedDetailText = findViewById(R.id.connectedDetailText)
         ipField = findViewById(R.id.ipField)
         movieText = findViewById(R.id.movieText)
         serverText = findViewById(R.id.serverText)
@@ -255,7 +257,8 @@ class MainActivity : AppCompatActivity() {
         // the volume controls: mic = voice, keyboard = type to the TV.
         // Status / TV IP and Play Movie are hidden behind toggle buttons.
         setupKeyboard()
-        findViewById<ImageButton>(R.id.voiceIconButton).setOnClickListener { startVoice() }
+        // v3.52: the voice control is now the wide gradient bar.
+        findViewById<View>(R.id.voiceIconButton).setOnClickListener { startVoice() }
         // v3.5: headphones button — toggles REAL private listening
         // (TV audio on the phone, see togglePrivateListening below).
         // If the TV does not support it, the status says so honestly.
@@ -650,6 +653,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showConnected(connected: Boolean) {
+        // v3.52: the card says what it is connected to — the
+        // saved TV's name/model when known, else its IP. No
+        // room name. Detail refreshes even when the connected
+        // state itself has not changed (e.g. a different TV).
+        val ip = targetIp ?: ipField.text?.toString()?.trim()
+        val savedName = foundDevices.firstOrNull { it.ip == ip }?.name
+        connectedDetailText.text = when {
+            ip.isNullOrEmpty() -> "No TV chosen yet — tap Show status & TV IP"
+            !savedName.isNullOrEmpty() -> "$savedName • $ip"
+            else -> "Roku TV • $ip"
+        }
         if (lastConnected == connected) return
         lastConnected = connected
         if (connected) {
