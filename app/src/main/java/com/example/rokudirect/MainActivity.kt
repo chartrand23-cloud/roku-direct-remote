@@ -31,7 +31,6 @@ import android.view.WindowManager
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -262,10 +261,10 @@ class MainActivity : AppCompatActivity() {
         // v3.5: headphones button — toggles REAL private listening
         // (TV audio on the phone, see togglePrivateListening below).
         // If the TV does not support it, the status says so honestly.
-        findViewById<ImageButton>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
+        findViewById<View>(R.id.privateListeningButton).setOnClickListener { togglePrivateListening() }
         // v3.0: the keyboard button is now a toggle — tap again to
         // hide the typing box and put the phone keyboard away.
-        findViewById<ImageButton>(R.id.keyboardIconButton).setOnClickListener {
+        findViewById<View>(R.id.keyboardIconButton).setOnClickListener {
             val input = findViewById<EditText>(R.id.keyboardInput)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             if (input.visibility == View.VISIBLE) {
@@ -304,8 +303,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.playMovieToggleButton).setOnClickListener {
             val show = playMoviePanel.visibility != View.VISIBLE
             playMoviePanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "▼  Play Movie"
-            else "▶  Play Movie"
+            (it as Button).text = if (show) "Play Movie  ▾"
+            else "Play Movie  ▸"
         }
         // v3.33: Channels panel, hidden like Play Movie so the
         // grid does not take over the remote. Loading happens
@@ -314,8 +313,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.channelsToggleButton).setOnClickListener {
             val show = channelsPanel.visibility != View.VISIBLE
             channelsPanel.visibility = if (show) View.VISIBLE else View.GONE
-            (it as Button).text = if (show) "▼  Apps"
-            else "▶  Apps"
+            (it as Button).text = if (show) "Apps  ▾"
+            else "Apps  ▸"
             if (show) loadChannels()
         }
         // v3.30: rotation fix. Rotating the phone rebuilds this
@@ -334,12 +333,12 @@ class MainActivity : AppCompatActivity() {
             if (savedInstanceState.getBoolean("movie_panel_open", false)) {
                 playMoviePanel.visibility = View.VISIBLE
                 findViewById<Button>(R.id.playMovieToggleButton).text =
-                    "▼  Play Movie"
+                    "Play Movie  ▾"
             }
             if (savedInstanceState.getBoolean("channels_panel_open", false)) {
                 channelsPanel.visibility = View.VISIBLE
                 findViewById<Button>(R.id.channelsToggleButton).text =
-                    "▼  Apps"
+                    "Apps  ▾"
                 loadChannels()
             }
         }
@@ -1349,10 +1348,10 @@ class MainActivity : AppCompatActivity() {
     // when it ends on its own (via the status broadcast), and
     // in onResume to sync with the service's real state.
     private fun updatePrivateListeningButton(listening: Boolean) {
-        findViewById<ImageButton>(R.id.privateListeningButton)
+        findViewById<View>(R.id.privateListeningButton)
             .setBackgroundResource(
-                if (listening) R.drawable.btn_sunset_orange
-                else R.drawable.btn_sunset_pink
+                if (listening) R.drawable.btn_gloss_orange
+                else R.drawable.btn_gloss_pink
             )
     }
 
