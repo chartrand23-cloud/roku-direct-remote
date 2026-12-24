@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v3.55: mic widget restyled to match the app's gradient
-     Voice Control bar — glossy gradient, mic in a badge,
-     "Voice Control / Tap & speak". Same id and broadcast
-     tap (v3.51 route) so lock-screen use keeps working.
-     Flexible weights so it adapts when resized.
-     RemoteViews-safe views only. -->
+<!-- v3.56: mic widget keeps the sunset gradient (accent).
+     Mic badge is fixed-size and centred so it stays round
+     when resized. Same id and broadcast tap (v3.51 route)
+     so lock-screen use keeps working. RemoteViews-safe. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widgetMicButton"
     android:layout_width="match_parent"
@@ -15,16 +13,14 @@
     android:padding="10dp">
 
     <FrameLayout
-        android:layout_width="wrap_content"
-        android:layout_height="0dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_gravity="center_horizontal"
-        android:layout_weight="1"
-        android:background="@drawable/circle_mic_badge"
-        android:padding="12dp">
+        android:background="@drawable/circle_mic_badge">
 
         <ImageView
-            android:layout_width="48dp"
-            android:layout_height="match_parent"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_gravity="center"
             android:contentDescription="Voice Control"
             android:scaleType="fitCenter"

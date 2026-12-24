@@ -62,19 +62,15 @@
         </LinearLayout>
 
         <!-- Status and TV IP are hidden until the button below is tapped. -->
-        <Button
-            android:id="@+id/statusToggleButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/btn_gloss_ghost"
-            android:drawableStart="@drawable/ic_info"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Show status &amp; TV IP"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp" />
+        <LinearLayout android:id="@+id/statusToggleButton" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="10dp"
+            android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+            android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="@null" android:src="@drawable/ic_info" android:tint="@color/text_primary" />
+            <TextView android:id="@+id/statusToggleText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:text="Show status &amp; TV IP"
+                android:textColor="@color/text_primary" android:textSize="16sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/statusPanel"
@@ -126,20 +122,15 @@
 
         <!-- Auto-discovery — find every Roku TV / stick on this
              Wi-Fi (or phone hotspot) instead of typing an IP. -->
-        <Button
-            android:id="@+id/findRokusButton"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/btn_gloss_orange"
-            android:drawableStart="@drawable/ic_search"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Find Rokus"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+        <LinearLayout android:id="@+id/findRokusButton" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn_gloss_sunset" android:clickable="true" android:focusable="true"
+            android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="@null" android:src="@drawable/ic_search" android:tint="@color/text_primary" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:text="Find Rokus"
+                android:textColor="@color/text_primary" android:textSize="16sp" android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/scanStatusText"
@@ -156,19 +147,15 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
 
-        <Button
-            android:id="@+id/scanNetworkButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/btn_gloss_ghost"
-            android:drawableStart="@drawable/ic_network"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Scan the network instead"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp" />
+        <LinearLayout android:id="@+id/scanNetworkButton" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="8dp"
+            android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+            android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="@null" android:src="@drawable/ic_network" android:tint="@color/text_primary" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:text="Scan the network instead"
+                android:textColor="@color/text_primary" android:textSize="14sp" />
+        </LinearLayout>
 
         <!-- v3.30: the Wi-Fi Direct test button is removed. It was
              tested thoroughly (v3.22–v3.27) and this TV does not
@@ -202,7 +189,7 @@
                 android:orientation="vertical">
                 <ImageButton android:id="@+id/homeButton" android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:background="@drawable/circle_blue"
+                    android:background="@drawable/circle_dark"
                     android:contentDescription="Home"
                     android:padding="15dp" android:scaleType="fitCenter"
                     android:src="@drawable/ic_home"
@@ -217,7 +204,7 @@
                 android:orientation="vertical">
                 <ImageButton android:id="@+id/backButton" android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:background="@drawable/circle_teal"
+                    android:background="@drawable/circle_dark"
                     android:contentDescription="Back"
                     android:padding="15dp" android:scaleType="fitCenter"
                     android:src="@drawable/ic_back"
@@ -232,7 +219,7 @@
                 android:orientation="vertical">
                 <ImageButton android:id="@+id/inputButton" android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:background="@drawable/circle_orange"
+                    android:background="@drawable/circle_dark"
                     android:contentDescription="Input"
                     android:padding="15dp" android:scaleType="fitCenter"
                     android:src="@drawable/ic_input"
@@ -281,7 +268,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Left"
                 android:gravity="center_vertical|end" android:padding="0dp"
-                android:paddingEnd="30dp" android:includeFontPadding="false"
+                android:paddingEnd="46dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="‹" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -292,7 +279,7 @@
                 android:background="@android:color/transparent"
                 android:contentDescription="Right"
                 android:gravity="center_vertical|start" android:padding="0dp"
-                android:paddingStart="30dp" android:includeFontPadding="false"
+                android:paddingStart="46dp" android:includeFontPadding="false"
                 android:stateListAnimator="@null"
                 android:text="›" android:textAllCaps="false"
                 android:textColor="@color/text_primary" android:textSize="34sp"
@@ -394,7 +381,7 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="14sp" />
             </LinearLayout>
-            <!-- v3.55: proper vertical waveform bars (the
+            <!-- v3.56: proper vertical waveform bars (the
                  block glyphs rendered as a flat blob). -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -427,7 +414,7 @@
             android:orientation="horizontal">
 <LinearLayout android:id="@+id/keyboardIconButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
-                android:background="@drawable/btn_gloss_orange"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Keyboard"
                 android:gravity="center" android:orientation="vertical"
@@ -444,7 +431,7 @@
             <LinearLayout android:id="@+id/privateListeningButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_gloss_pink"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Private listening"
                 android:gravity="center" android:orientation="vertical"
@@ -477,7 +464,7 @@
             android:orientation="horizontal">
             <LinearLayout android:id="@+id/rewindButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
-                android:background="@drawable/btn_gloss_purple"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Rewind"
                 android:gravity="center" android:orientation="vertical"
@@ -495,7 +482,7 @@
                 android:layout_height="68dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
                 android:layout_marginEnd="10dp"
-                android:background="@drawable/btn_gloss_orange"
+                android:background="@drawable/btn_gloss_sunset"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Play / Pause"
                 android:gravity="center" android:orientation="vertical"
@@ -511,7 +498,7 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/forwardButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
-                android:background="@drawable/btn_gloss_pink"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Fast forward"
                 android:gravity="center" android:orientation="vertical"
@@ -535,7 +522,7 @@
             android:orientation="horizontal">
             <LinearLayout android:id="@+id/replayButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
-                android:background="@drawable/btn_gloss_magenta"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Instant replay"
                 android:gravity="center" android:orientation="vertical"
@@ -552,7 +539,7 @@
             <LinearLayout android:id="@+id/optionsButton" android:layout_width="0dp"
                 android:layout_height="68dp" android:layout_weight="1"
                 android:layout_marginStart="10dp"
-                android:background="@drawable/btn_gloss_purple"
+                android:background="@drawable/btn_gloss_dark"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Options"
                 android:gravity="center" android:orientation="vertical"
@@ -574,25 +561,24 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
-            <Button android:id="@+id/captionsButton" android:layout_width="0dp"
-                android:layout_height="56dp" android:layout_weight="1"
-                android:background="@drawable/btn_gloss_orange"
-                android:drawableStart="@drawable/ic_cc"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Captions" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
-            <Button android:id="@+id/sleepTimerButton" android:layout_width="0dp"
-                android:layout_height="56dp" android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/btn_gloss_purple"
-                android:drawableStart="@drawable/ic_sleep"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Sleep timer" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
+            <LinearLayout android:id="@+id/captionsButton" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_cc" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Captions"
+                    android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/sleepTimerButton" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1" android:layout_marginStart="10dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_sleep" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Sleep timer"
+                    android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
@@ -600,33 +586,28 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:orientation="horizontal">
-            <Button android:id="@+id/liveTvButton" android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:background="@drawable/btn_gloss_purple"
-                android:drawableStart="@drawable/ic_tv"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Live TV" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="15sp"
-                android:textStyle="bold" />
+            <LinearLayout android:id="@+id/liveTvButton" android:layout_width="match_parent" android:layout_height="56dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_tv" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Live TV"
+                    android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- v3.35: single Apps button (replaces the 4 app buttons
              and Channels toggle); panel hidden until tapped. -->
-        <Button
-            android:id="@+id/channelsToggleButton"
-            android:layout_width="match_parent"
-            android:layout_height="60dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/btn_gloss_orange"
-            android:drawableStart="@drawable/ic_apps"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Apps  ▸"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+        <LinearLayout android:id="@+id/channelsToggleButton" android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="10dp"
+            android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+            android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="@null" android:src="@drawable/ic_apps" android:tint="@color/text_primary" />
+            <TextView android:id="@+id/channelsToggleText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:text="Apps  ▸"
+                android:textColor="@color/text_primary" android:textSize="17sp" android:textStyle="bold" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/channelsPanel"
@@ -657,19 +638,15 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
 
-            <Button
-                android:id="@+id/refreshChannelsButton"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/btn_gloss_ghost"
-                android:drawableStart="@drawable/ic_refresh"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Refresh apps"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp" />
+            <LinearLayout android:id="@+id/refreshChannelsButton" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="12dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_refresh" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Refresh apps"
+                    android:textColor="@color/text_primary" android:textSize="14sp" />
+            </LinearLayout>
         </LinearLayout>
         </LinearLayout>
 
@@ -691,20 +668,15 @@
             android:visibility="gone" />
 
         <!-- Play Movie section is hidden until the button below is tapped. -->
-        <Button
-            android:id="@+id/playMovieToggleButton"
-            android:layout_width="match_parent"
-            android:layout_height="60dp"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/btn_gloss_purple"
-            android:drawableStart="@drawable/ic_film"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Play Movie  ▸"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+        <LinearLayout android:id="@+id/playMovieToggleButton" android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="20dp"
+            android:background="@drawable/btn_gloss_sunset" android:clickable="true" android:focusable="true"
+            android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:contentDescription="@null" android:src="@drawable/ic_film" android:tint="@color/text_primary" />
+            <TextView android:id="@+id/playMovieToggleText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="10dp" android:text="Play Movie  ▸"
+                android:textColor="@color/text_primary" android:textSize="17sp" android:textStyle="bold" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/playMoviePanel"
@@ -728,20 +700,15 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
-            <Button
-                android:id="@+id/pickMovieButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/btn_gloss_orange"
-                android:drawableStart="@drawable/ic_folder"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Choose movie or photo file(s)"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <LinearLayout android:id="@+id/pickMovieButton" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="12dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_folder" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Choose movie or photo file(s)"
+                    android:textColor="@color/text_primary" android:textSize="16sp" android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/movieText"
@@ -761,48 +728,35 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
-            <Button
-                android:id="@+id/dlnaButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/btn_gloss_pink"
-                android:drawableStart="@drawable/ic_share_wifi"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Share as DLNA server"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+            <LinearLayout android:id="@+id/dlnaButton" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="8dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_share_wifi" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Share as DLNA server"
+                    android:textColor="@color/text_primary" android:textSize="16sp" android:textStyle="bold" />
+            </LinearLayout>
 
-            <Button
-                android:id="@+id/mediaPlayerButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/btn_gloss_magenta"
-                android:drawableStart="@drawable/ic_tv"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Open Roku Media Player on TV"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+            <LinearLayout android:id="@+id/mediaPlayerButton" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="8dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_tv" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Open Roku Media Player on TV"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
 
-            <Button
-                android:id="@+id/stopServerButton"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/btn_gloss_coral"
-                android:drawableStart="@drawable/ic_stop"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Stop sharing"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp" />
+            <LinearLayout android:id="@+id/stopServerButton" android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="8dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_stop" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Stop sharing"
+                    android:textColor="@color/text_primary" android:textSize="16sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
@@ -819,7 +773,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.55"
+            android:text="Direct Remote for Roku TV  •  v3.56"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -832,37 +786,25 @@
             android:gravity="center"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/helpButton"
-                android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:background="@drawable/btn_gloss_orange"
-                android:paddingStart="24dp"
-                android:paddingEnd="24dp"
-                android:drawableStart="@drawable/ic_help"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Help"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+            <LinearLayout android:id="@+id/helpButton" android:layout_width="wrap_content" android:layout_height="52dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_help" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Help"
+                    android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
+            </LinearLayout>
 
-            <Button
-                android:id="@+id/supportButton"
-                android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/btn_gloss_ghost"
-                android:paddingStart="24dp"
-                android:paddingEnd="24dp"
-                android:drawableStart="@drawable/ic_coffee"
-                android:drawablePadding="10dp"
-                android:gravity="center"
-                android:text="Support this app"
-                android:textAllCaps="false"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp" />
+            <LinearLayout android:id="@+id/supportButton" android:layout_width="wrap_content" android:layout_height="52dp" android:layout_marginStart="10dp"
+                android:background="@drawable/btn_gloss_dark" android:clickable="true" android:focusable="true"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:contentDescription="@null" android:src="@drawable/ic_coffee" android:tint="@color/text_primary" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp" android:text="Support this app"
+                    android:textColor="@color/text_primary" android:textSize="15sp" />
+            </LinearLayout>
         </LinearLayout>
 
     </LinearLayout>
