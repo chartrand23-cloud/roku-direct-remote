@@ -42,6 +42,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.net.DatagramPacket
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -189,7 +192,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v3.60: edge-to-edge on every Android version (targetSdk
+        // 36 forces it on new phones; opting in everywhere keeps
+        // behaviour identical and avoids double padding on older
+        // ones). Sunset gradient fills behind the bars; content
+        // gets status/nav-bar insets added to its 16dp padding.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+        val content = findViewById<View>(R.id.contentLayout)
+        val basePad = (16 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            // IME included so the keyboard never covers the
+            // text fields (edge-to-edge stops auto-resize).
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(
+                basePad + bars.left, basePad + bars.top,
+                basePad + bars.right,
+                basePad + maxOf(bars.bottom, ime.bottom)
+            )
+            insets
+        }
 
         statusText = findViewById(R.id.statusText)
         connectedText = findViewById(R.id.connectedText)
