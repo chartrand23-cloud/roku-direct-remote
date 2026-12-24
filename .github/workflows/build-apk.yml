@@ -19,7 +19,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.11.1'
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
       - name: Upload APK
@@ -39,10 +39,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-          KEYSTORE_PATH=$PWD/release.keystore gradle assembleRelease --stacktrace
+          KEYSTORE_PATH=$PWD/release.keystore gradle assembleRelease bundleRelease --stacktrace
       - name: Upload release APK
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         uses: actions/upload-artifact@v4
         with:
           name: roku-direct-remote-apk-release
           path: app/build/outputs/apk/release/app-release.apk
+      - name: Upload Play Store bundle (AAB)
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: roku-direct-remote-aab
+          path: app/build/outputs/bundle/release/app-release.aab
