@@ -34,35 +34,18 @@
             android:textColor="@color/text_secondary"
             android:textSize="16sp" />
 
-        <!-- v3.52: connected card — shows what TV it is
-             connected to (name/model/IP), never a room name. -->
-        <LinearLayout
+        <!-- v3.61: one clean connected line, no box. Friendly
+             TV name only; model code + IP live in the status
+             panel below. -->
+        <TextView
+            android:id="@+id/connectedText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/card_sunset"
-            android:orientation="vertical"
-            android:paddingStart="16dp"
-            android:paddingTop="10dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="10dp">
-            <TextView
-                android:id="@+id/connectedText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="● Checking connection…"
-                android:textColor="@color/text_secondary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/connectedDetailText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text=""
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
-        </LinearLayout>
+            android:layout_marginTop="6dp"
+            android:text="● Checking connection…"
+            android:textColor="@color/text_secondary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
 
         <!-- Status and TV IP are hidden until the button below is tapped. -->
         <LinearLayout android:id="@+id/statusToggleButton" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="10dp"
@@ -768,7 +751,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.60"
+            android:text="Direct Remote for Roku TV  •  v3.61"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
