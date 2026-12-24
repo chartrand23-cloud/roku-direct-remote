@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "com.example.rokudirect"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.rokudirect"
         minSdk = 26
-        targetSdk = 34
-                versionCode = 70
-                versionName = "3.58"
+        targetSdk = 36
+                versionCode = 71
+                versionName = "3.59"
     }
     signingConfigs {
         create("release") {
