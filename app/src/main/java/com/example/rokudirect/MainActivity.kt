@@ -327,17 +327,17 @@ class MainActivity : AppCompatActivity() {
             targetIp = savedInstanceState.getString("target_ip")
             if (savedInstanceState.getBoolean("status_panel_open", false)) {
                 statusPanel.visibility = View.VISIBLE
-                findViewById<View>(R.id.statusToggleButton).text =
+                findViewById<TextView>(R.id.statusToggleText).text =
                     "Hide status & TV IP"
             }
             if (savedInstanceState.getBoolean("movie_panel_open", false)) {
                 playMoviePanel.visibility = View.VISIBLE
-                findViewById<View>(R.id.playMovieToggleButton).text =
+                findViewById<TextView>(R.id.playMovieToggleText).text =
                     "Play Movie  ▾"
             }
             if (savedInstanceState.getBoolean("channels_panel_open", false)) {
                 channelsPanel.visibility = View.VISIBLE
-                findViewById<View>(R.id.channelsToggleButton).text =
+                findViewById<TextView>(R.id.channelsToggleText).text =
                     "Apps  ▾"
                 loadChannels()
             }
@@ -807,7 +807,7 @@ class MainActivity : AppCompatActivity() {
         saveDevice(device)
         setStatus("Connected to ${device.name} (${device.ip}) — remote buttons are live.")
         findViewById<LinearLayout>(R.id.statusPanel).visibility = View.GONE
-        findViewById<View>(R.id.statusToggleButton).text = "Show status & TV IP"
+        findViewById<TextView>(R.id.statusToggleText).text = "Show status & TV IP"
     }
 
     /** GET /query/device-info and pull the friendly name + model out
