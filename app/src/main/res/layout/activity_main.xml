@@ -394,7 +394,7 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="14sp" />
             </LinearLayout>
-            <!-- v3.54: proper vertical waveform bars (the
+            <!-- v3.55: proper vertical waveform bars (the
                  block glyphs rendered as a flat blob). -->
             <LinearLayout
                 android:layout_width="0dp"
@@ -819,7 +819,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.54"
+            android:text="Direct Remote for Roku TV  •  v3.55"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
