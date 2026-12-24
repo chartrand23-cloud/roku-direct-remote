@@ -5,12 +5,15 @@
      Wi-Fi Direct test button is gone, and a Help button sits
      beside Support at the bottom. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
+    android:clipToPadding="false"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_sunset"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/contentLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -231,28 +234,26 @@
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="14dp"
             android:background="@drawable/dpad_ring_layered">
-            <Button android:id="@+id/upButton" android:layout_width="110dp"
+            <FrameLayout android:id="@+id/upButton" android:layout_width="110dp"
                 android:layout_height="80dp" android:layout_gravity="top|center_horizontal"
-                android:minWidth="0dp" android:minHeight="0dp"
                 android:background="@android:color/transparent"
-                android:contentDescription="Up"
-                android:gravity="bottom|center_horizontal" android:padding="0dp"
-                android:paddingBottom="10dp" android:includeFontPadding="false"
-                android:stateListAnimator="@null"
-                android:text="⌃" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="34sp"
-                android:textStyle="bold" />
-            <Button android:id="@+id/downButton" android:layout_width="110dp"
+                android:clickable="true" android:focusable="true"
+                android:contentDescription="Up">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_up" />
+            </FrameLayout>
+            <FrameLayout android:id="@+id/downButton" android:layout_width="110dp"
                 android:layout_height="80dp" android:layout_gravity="bottom|center_horizontal"
-                android:minWidth="0dp" android:minHeight="0dp"
                 android:background="@android:color/transparent"
-                android:contentDescription="Down"
-                android:gravity="top|center_horizontal" android:padding="0dp"
-                android:paddingTop="10dp" android:includeFontPadding="false"
-                android:stateListAnimator="@null"
-                android:text="⌄" android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textSize="34sp"
-                android:textStyle="bold" />
+                android:clickable="true" android:focusable="true"
+                android:contentDescription="Down">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_down" />
+            </FrameLayout>
             <!-- v3.57: FrameLayout, not Button — android:padding
                  on the old Button overrode paddingEnd, pinning the
                  chevron against OK. Chevron centred in an 80dp
@@ -263,26 +264,20 @@
                 android:background="@android:color/transparent"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Left">
-                <TextView android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
                     android:layout_gravity="center"
-                    android:includeFontPadding="false"
-                    android:text="‹" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="34sp"
-                    android:textStyle="bold" />
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_left" />
             </FrameLayout>
             <FrameLayout android:id="@+id/rightButton" android:layout_width="80dp"
                 android:layout_height="110dp" android:layout_gravity="end|center_vertical"
                 android:background="@android:color/transparent"
                 android:clickable="true" android:focusable="true"
                 android:contentDescription="Right">
-                <TextView android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
                     android:layout_gravity="center"
-                    android:includeFontPadding="false"
-                    android:text="›" android:textAllCaps="false"
-                    android:textColor="@color/text_primary" android:textSize="34sp"
-                    android:textStyle="bold" />
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
             </FrameLayout>
             <Button android:id="@+id/selectButton" android:layout_width="100dp"
                 android:layout_height="100dp" android:layout_gravity="center"
@@ -773,7 +768,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.59"
+            android:text="Direct Remote for Roku TV  •  v3.60"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
