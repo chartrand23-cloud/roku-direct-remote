@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.53: subtle diagonal segment lines on the D-pad ring,
+     from just outside the OK button to the ring edge. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="260dp"
+    android:height="260dp"
+    android:viewportWidth="260"
+    android:viewportHeight="260">
+    <path android:fillColor="#00000000" android:strokeColor="#33FFFFFF"
+        android:strokeWidth="2" android:pathData="M166,94 L222,38" />
+    <path android:fillColor="#00000000" android:strokeColor="#33FFFFFF"
+        android:strokeWidth="2" android:pathData="M166,166 L222,222" />
+    <path android:fillColor="#00000000" android:strokeColor="#33FFFFFF"
+        android:strokeWidth="2" android:pathData="M94,166 L38,222" />
+    <path android:fillColor="#00000000" android:strokeColor="#33FFFFFF"
+        android:strokeWidth="2" android:pathData="M94,94 L38,38" />
+</vector>

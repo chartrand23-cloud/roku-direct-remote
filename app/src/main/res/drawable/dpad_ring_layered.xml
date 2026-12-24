@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.53: D-pad ring with segment dividers, like the mockup. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/dpad_ring" />
+    <item android:drawable="@drawable/dpad_dividers" />
+</layer-list>

@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <gradient android:angle="270" android:startColor="#FFB74D" android:endColor="#F57C00" android:type="linear" />
-    <stroke android:width="1dp" android:color="#55FFFFFF" />
-</shape>
+<!-- v3.53: glossy round button like the mockup — bright
+     gradient plus a soft highlight across the top. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <gradient android:angle="270" android:startColor="#FFC24D"
+                android:endColor="#FB8C00" android:type="linear" />
+            <stroke android:width="1dp" android:color="#66FFFFFF" />
+        </shape>
+    </item>
+    <item android:left="8dp" android:top="4dp" android:right="8dp" android:bottom="34dp">
+        <shape android:shape="oval">
+            <gradient android:angle="270" android:startColor="#59FFFFFF"
+                android:endColor="#00FFFFFF" android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

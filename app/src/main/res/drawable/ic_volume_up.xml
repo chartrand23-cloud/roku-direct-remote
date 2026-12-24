@@ -1,10 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="28dp"
-    android:height="28dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- Volume up: speaker with a plus sign. -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M3,9v6h4l5,5V4L7,9H3z M16.5,11h6v2h-6z M19,9h2v6h-2z" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M3,9v6h4l5,5V4L7,9H3z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8" android:strokeLineCap="round"
+        android:pathData="M15,9.5a4,4 0 0,1 0,5" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M19,11h4v2h-4z M20.5,9.5h1.6v5h-1.6z" />
 </vector>
