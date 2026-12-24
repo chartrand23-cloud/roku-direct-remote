@@ -61,7 +61,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var connectedText: TextView
-    private lateinit var connectedDetailText: TextView
     private lateinit var ipField: EditText
     private lateinit var movieText: TextView
     private lateinit var serverText: TextView
@@ -219,7 +218,6 @@ class MainActivity : AppCompatActivity() {
 
         statusText = findViewById(R.id.statusText)
         connectedText = findViewById(R.id.connectedText)
-        connectedDetailText = findViewById(R.id.connectedDetailText)
         ipField = findViewById(R.id.ipField)
         movieText = findViewById(R.id.movieText)
         serverText = findViewById(R.id.serverText)
@@ -676,29 +674,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** v3.61: friendly TV name for the connected line.
+     *  Saved names look like `55" Philips Roku TV
+     *  (55PUL6673/F6)` — strip the size prefix and the model
+     *  code in parens, leaving "Philips Roku TV". The full
+     *  name/model/IP stay in the status panel. */
+    private fun friendlyTvName(savedName: String?): String {
+        var name = savedName?.trim().orEmpty()
+        name = name.replace(Regex("""\s*\([^)]*\)\s*$"""), "")
+        name = name.replace(Regex("""^\d+(\.\d+)?\s*["”]\s*"""), "")
+        name = name.trim()
+        return if (name.isEmpty() || name.equals("Roku", true))
+            "Roku TV" else name
+    }
+
     private fun showConnected(connected: Boolean) {
-        // v3.52: the card says what it is connected to — the
-        // saved TV's name/model when known, else its IP. No
-        // room name. Detail refreshes even when the connected
-        // state itself has not changed (e.g. a different TV).
+        // v3.61: one clean line, no box — dot + friendly name.
+        // Refreshes every check so a different TV shows at
+        // once; identical text does not flicker.
+        lastConnected = connected
         val ip = targetIp ?: ipField.text?.toString()?.trim()
         val savedName = foundDevices.firstOrNull { it.ip == ip }?.name
-        connectedDetailText.text = when {
-            ip.isNullOrEmpty() -> "No TV chosen yet — tap Show status & TV IP"
-            !savedName.isNullOrEmpty() -> "$savedName • $ip"
-            else -> "Roku TV • $ip"
-        }
-        if (lastConnected == connected) return
-        lastConnected = connected
-        if (connected) {
-            connectedText.text = "● Connected"
-            connectedText.setTextColor(
-                ContextCompat.getColor(this, R.color.success_green))
+        val line = if (connected) {
+            "● Connected • ${friendlyTvName(savedName)}"
         } else {
-            connectedText.text = "● Not connected"
-            connectedText.setTextColor(
-                android.graphics.Color.parseColor("#FFCDD2"))
+            "● Not connected — tap Find Rokus"
         }
+        val dotColor = if (connected) {
+            ContextCompat.getColor(this, R.color.success_green)
+        } else {
+            android.graphics.Color.parseColor("#FFCDD2")
+        }
+        val span = android.text.SpannableString(line)
+        span.setSpan(
+            android.text.style.ForegroundColorSpan(dotColor),
+            0, 1, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        connectedText.text = span
     }
 
     // ---- Help (v3.30) ------------------------------------------------------
