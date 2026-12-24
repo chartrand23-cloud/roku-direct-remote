@@ -239,7 +239,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.liveTvButton).setOnClickListener { launchApp("tvinput.dtv") }
         // v3.35: single Apps button opens the channels panel;
         // Mirror removed (Smart View demands hotspot off).
-        findViewById<Button>(R.id.inputButton).setOnClickListener { showInputDialog() }
+        findViewById<View>(R.id.inputButton).setOnClickListener { showInputDialog() }
         findViewById<Button>(R.id.refreshChannelsButton).setOnClickListener { loadChannels() }
 
         // Play Movie (v2) — unchanged remote buttons above; these are new.
