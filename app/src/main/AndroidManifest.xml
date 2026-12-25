@@ -52,7 +52,7 @@
                  this action with a "key" extra naming the
                  remote button to press. -->
             <intent-filter>
-                <action android:name="com.example.rokudirect.ACTION_REMOTE_KEY" />
+                <action android:name="com.louchart.directremote.ACTION_REMOTE_KEY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- v3.36: deep link form, directremote://key/VolumeUp -->
