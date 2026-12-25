@@ -17,9 +17,9 @@
         android:shortcutShortLabel="@string/shortcut_volume_up"
         android:shortcutLongLabel="@string/shortcut_volume_up_long">
         <intent
-            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
-            android:targetPackage="com.example.rokudirect"
-            android:targetClass="com.example.rokudirect.MainActivity">
+            android:action="com.louchart.directremote.ACTION_REMOTE_KEY"
+            android:targetPackage="com.louchart.directremote"
+            android:targetClass="com.louchart.directremote.MainActivity">
             <extra android:name="key" android:value="VolumeUp" />
         </intent>
     </shortcut>
@@ -31,9 +31,9 @@
         android:shortcutShortLabel="@string/shortcut_volume_down"
         android:shortcutLongLabel="@string/shortcut_volume_down_long">
         <intent
-            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
-            android:targetPackage="com.example.rokudirect"
-            android:targetClass="com.example.rokudirect.MainActivity">
+            android:action="com.louchart.directremote.ACTION_REMOTE_KEY"
+            android:targetPackage="com.louchart.directremote"
+            android:targetClass="com.louchart.directremote.MainActivity">
             <extra android:name="key" android:value="VolumeDown" />
         </intent>
     </shortcut>
@@ -45,9 +45,9 @@
         android:shortcutShortLabel="@string/shortcut_mute"
         android:shortcutLongLabel="@string/shortcut_mute_long">
         <intent
-            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
-            android:targetPackage="com.example.rokudirect"
-            android:targetClass="com.example.rokudirect.MainActivity">
+            android:action="com.louchart.directremote.ACTION_REMOTE_KEY"
+            android:targetPackage="com.louchart.directremote"
+            android:targetClass="com.louchart.directremote.MainActivity">
             <extra android:name="key" android:value="VolumeMute" />
         </intent>
     </shortcut>
@@ -59,9 +59,9 @@
         android:shortcutShortLabel="@string/shortcut_play_pause"
         android:shortcutLongLabel="@string/shortcut_play_pause_long">
         <intent
-            android:action="com.example.rokudirect.ACTION_REMOTE_KEY"
-            android:targetPackage="com.example.rokudirect"
-            android:targetClass="com.example.rokudirect.MainActivity">
+            android:action="com.louchart.directremote.ACTION_REMOTE_KEY"
+            android:targetPackage="com.louchart.directremote"
+            android:targetClass="com.louchart.directremote.MainActivity">
             <extra android:name="key" android:value="Play" />
         </intent>
     </shortcut>
