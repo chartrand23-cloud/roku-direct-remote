@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.example.rokudirect"
+    namespace = "com.louchart.directremote"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.rokudirect"
+        applicationId = "com.louchart.directremote"
         minSdk = 26
         targetSdk = 36
-                versionCode = 73
-                versionName = "3.61"
+                versionCode = 74
+                versionName = "3.62"
     }
     signingConfigs {
         create("release") {
