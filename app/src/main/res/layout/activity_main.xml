@@ -751,7 +751,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Direct Remote for Roku TV  •  v3.61"
+            android:text="Direct Remote for Roku TV  •  v3.62"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
